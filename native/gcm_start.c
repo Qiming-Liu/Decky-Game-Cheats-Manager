@@ -719,8 +719,14 @@ static int hold_game(HANDLE trainer, DWORD pid, const WCHAR *name)
  * A program that ends cleanly this soon handed its work to the programs it
  * started (Cheat Engine.exe starts the build for this CPU and exits): those
  * are followed in its place.
+ *
+ * A program that ends later may have started itself again: a FLiNG trainer
+ * stuck on an error does that when its game exits. That copy is not a system
+ * process and would keep the game running in Steam, so with `restart` only a
+ * child running the same program is taken, and it is made a system process
+ * like the first one.
  */
-static void follow_children(DWORD pid, const WCHAR *name)
+static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
 {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
@@ -729,15 +735,25 @@ static void follow_children(DWORD pid, const WCHAR *name)
     int followed = 0;
     for (BOOL more = Process32FirstW(snapshot, &entry); more && followed < 4; more = Process32NextW(snapshot, &entry)) {
         if (entry.th32ParentProcessID != pid || entry.th32ProcessID == GetCurrentProcessId()) continue;
-        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (restart && lstrcmpiW(entry.szExeFile, name) != 0) continue;
+        DWORD access = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | (restart ? PROCESS_SET_INFORMATION : 0);
+        HANDLE child = OpenProcess(access, FALSE, entry.th32ProcessID);
         if (!child) continue;
         WCHAR image[MAX_PATH];
         DWORD size = ARRAYSIZE(image);
         if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT && !wine_program(child)
             && QueryFullProcessImageNameW(child, 0, image, &size)) {
-            log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile, entry.th32ProcessID);
+            if (restart) {
+                LONG status = make_system(child);
+                log_line(L"%ls (pid %lu) started itself again as pid %lu (system process: %ls)", name, pid,
+                         entry.th32ProcessID, status == 0 ? L"yes" : L"failed");
+            } else {
+                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile,
+                         entry.th32ProcessID);
+            }
             event(L"handoff", pid, name, L"%lu %ls", entry.th32ProcessID, entry.szExeFile);
-            start_watcher(entry.th32ProcessID, image);
+            /* A copy is not watched: the watcher would hold the next game for it again. */
+            if (!restart) start_watcher(entry.th32ProcessID, image);
             followed++;
         }
         CloseHandle(child);
@@ -823,7 +839,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
             GetExitCodeProcess(process, &code);
             log_line(L"%ls (pid %lu) exited after %d s with code 0x%08lx", name, pid, second, code);
             event(L"exit", pid, name, L"0x%08lx %d", code, second);
-            if (code == 0 && second - held <= HAND_OFF_SECONDS) follow_children(pid, name);
+            follow_children(pid, name, !(code == 0 && second - held <= HAND_OFF_SECONDS));
             break;
         }
         if (woke == WAIT_OBJECT_0 + 1) {
