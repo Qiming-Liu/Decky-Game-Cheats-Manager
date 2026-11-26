@@ -681,10 +681,43 @@ static void follow_children(DWORD pid, const WCHAR *name)
     CloseHandle(snapshot);
 }
 
+/* Milliseconds of wall-clock time. Wine's tick count and performance counter
+ * can run fast where the TSC is mis-timed (a VM read 30 s as 32.8 s), while
+ * waits end on time, so the seconds come from the system clock. */
+static ULONGLONG now_ms(void)
+{
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    return (((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime) / 10000;
+}
+
+/* Milliseconds since `start`; 0 if the clock was set back. */
+static ULONGLONG since(ULONGLONG start)
+{
+    ULONGLONG now = now_ms();
+    return now > start ? now - start : 0;
+}
+
+/* Set by the window event hook when one of the program's windows is shown. */
+static BOOL window_shown;
+
+static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD kind, HWND window, LONG object, LONG child, DWORD thread,
+                             DWORD time)
+{
+    (void)hook; (void)kind; (void)thread; (void)time;
+    /* Only top-level windows: a dialog's controls are shown with it. */
+    if (object == OBJID_WINDOW && child == CHILDID_SELF && GetAncestor(window, GA_PARENT) == GetDesktopWindow())
+        window_shown = TRUE;
+}
+
 /*
  * Follows a started program until it exits: whether it opens a window within
  * WATCH_SECONDS, each message box it shows, and its exit code. It is a Wine
  * system process, so wineserver ends it with the game.
+ *
+ * Wine tells it when one of the program's windows is shown (an out-of-context
+ * window event hook), so it sleeps until the program shows a window or exits.
+ * Where the hook cannot be set, it looks once a second instead.
  */
 static int watch(const WCHAR *pid_text, const WCHAR *path)
 {
@@ -706,9 +739,22 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     ZeroMemory(&dialogs, sizeof(dialogs));
     dialogs.pid = pid;
     dialogs.name = name;
-    BOOL shown = FALSE;
-    for (int second = held + 1;; second++) {
-        if (WaitForSingleObject(process, 1000) == WAIT_OBJECT_0) {
+    BOOL shown = FALSE, reported = FALSE;
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, on_show, pid, 0,
+                                         WINEVENT_OUTOFCONTEXT);
+    if (!hook) log_line(L"follows %ls (pid %lu) once a second: no window events (error %lu)", name, pid,
+                        GetLastError());
+    ULONGLONG started = now_ms();
+    for (;;) {
+        DWORD timeout = 1000;
+        if (hook) {
+            ULONGLONG elapsed = since(started) + held * 1000ULL;
+            timeout = !shown && !reported && elapsed < WATCH_SECONDS * 1000ULL
+                ? (DWORD)(WATCH_SECONDS * 1000ULL - elapsed) : INFINITE;
+        }
+        DWORD woke = MsgWaitForMultipleObjects(1, &process, FALSE, timeout, QS_ALLINPUT);
+        int second = held + (int)((since(started) + 999) / 1000);
+        if (woke == WAIT_OBJECT_0) {
             DWORD code = 0;
             GetExitCodeProcess(process, &code);
             log_line(L"%ls (pid %lu) exited after %d s with code 0x%08lx", name, pid, second, code);
@@ -716,6 +762,15 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
             if (code == 0 && second - held <= HAND_OFF_SECONDS) follow_children(pid, name);
             break;
         }
+        if (woke == WAIT_OBJECT_0 + 1) {
+            /* Window events arrive as sent messages, handled while the queue is read. */
+            MSG message;
+            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            if (!window_shown) continue;
+        } else if (woke == WAIT_FAILED) {
+            Sleep(1000);
+        }
+        window_shown = FALSE;
         if (!shown) {
             ZeroMemory(&found, sizeof(found));
             found.pid = pid;
@@ -727,7 +782,8 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
                          found.rect.bottom - found.rect.top, found.rect.left, found.rect.top, found.visible,
                          found.hidden);
                 event(L"window", pid, name, L"%d %ls", second, found.title);
-            } else if (second == WATCH_SECONDS) {
+            } else if (!reported && second >= WATCH_SECONDS) {
+                reported = TRUE;
                 log_line(L"%ls (pid %lu) still runs after %d s without a visible window (%d hidden)", name, pid,
                          WATCH_SECONDS, found.hidden);
                 event(L"nowindow", pid, name, L"%d", WATCH_SECONDS);
@@ -735,6 +791,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
         }
         if (shown) EnumWindows(find_dialog, (LPARAM)&dialogs);
     }
+    if (hook) UnhookWinEvent(hook);
     CloseHandle(process);
     return 0;
 }
