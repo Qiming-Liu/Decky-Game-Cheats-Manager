@@ -9,7 +9,12 @@ import { checkTrainerLaunch, getGameWindow, getLauncher, getTrainerStatus, logFr
 // front (Cheat Engine asking something) is left there: it waits for an answer.
 const timers = new Set<number>();
 
-declare const SteamUIStore: { WindowStore: { SetFocusedAppWindowID(appId: number, windowId: number): void } };
+declare const SteamUIStore: {
+  WindowStore: {
+    SetFocusedAppWindowID(appId: number, windowId: number): void;
+    GetAppFocusedWindowID?(appId: number): number;
+  };
+};
 
 function keepGameInFront(appId: string, programs: string[]) {
   const until = Date.now() + timing.game_in_front_seconds * 1000;
@@ -41,19 +46,38 @@ function keepGameInFront(appId: string, programs: string[]) {
 // brought forward when its trainer is in front; once it is answered, the
 // trainer comes back. A box left open while the player went back to the game
 // waits until the trainer is in front again.
+// Only a trainer in front can hide a box, so while the game is in front the
+// backend is asked only when Steam's focused window of the app changes (the
+// player picked another window), and now and then in case Steam missed one.
 const dialogWatchers = new Map<string, () => void>();
+
+/** The window Steam shows for the app, or undefined where this Steam build does not say. */
+function steamFocus(appId: string): number | undefined {
+  try {
+    return SteamUIStore.WindowStore.GetAppFocusedWindowID?.(Number(appId));
+  } catch {
+    return undefined;
+  }
+}
 
 function followTrainerDialogs(appId: string, programs: string[]) {
   dialogWatchers.get(appId)?.();
   let shown = 0, back = 0, waiting = false, busy = false, failed = false;
+  let trainerFront = true, seenFocus: number | undefined, askedAt = 0;
   const logged = new Set<number>();
   const focus = (window: number) => SteamUIStore.WindowStore.SetFocusedAppWindowID(Number(appId), window);
   const timer = window.setInterval(async () => {
     if (busy) return;
+    const now = Date.now(), steam = steamFocus(appId);
+    const changed = steam !== seenFocus;
+    seenFocus = steam;
+    if (!trainerFront && steam !== undefined && !changed && now - askedAt < timing.trainer_dialog_idle_check_ms) return;
     busy = true;
+    askedAt = now;
     try {
       const result = await getGameWindow(appId, programs);
       if (!result.success || dialogWatchers.get(appId) !== stop) return;
+      trainerFront = result.trainer_in_front || result.dialog_in_front || !!shown;
       const open = result.trainer_windows ?? [];
       if (result.hidden_dialog) {
         shown = result.hidden_dialog;

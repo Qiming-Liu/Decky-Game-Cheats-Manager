@@ -10,7 +10,8 @@
   "table_no_reply_after_seconds": 20,
   "storage_poll_ms": 3000,
   "log_poll_ms": 3000,
-  "game_in_front_seconds": 180,
-  "game_in_front_poll_ms": 2000,
-  "trainer_dialog_poll_ms": 1000
+  "game_in_front_seconds": 30,
+  "game_in_front_poll_ms": 1500,
+  "trainer_dialog_poll_ms": 1000,
+  "trainer_dialog_idle_check_ms": 10000
 }
