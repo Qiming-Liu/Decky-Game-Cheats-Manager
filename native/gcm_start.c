@@ -31,6 +31,9 @@
  * its window and a few seconds more. The game then starts once the trainer
  * already waits for it.
  *
+ * Before a trainer starts, FLiNG records of game processes left by trainers
+ * that wineserver closed are emptied (see clear_stale_trainer_records).
+ *
  * A second argument is passed on to the program: the table Cheat Engine opens.
  * With --ce on ARM64 Wine, its 64-bit executable starts suspended so the
  * compact-context adapter can load before Pascal initializes. --ce-i386 starts
@@ -392,6 +395,55 @@ static void lengthen_pipe_waits(HANDLE process, DWORD pid, const WCHAR *path)
         }
     }
     log_line(L"could not lengthen the pipe waits of pid %lu: error %lu", pid, error);
+}
+
+/* Whether the process `pid` recorded in `file` is gone or newer than the record. */
+static BOOL record_is_stale(DWORD pid, const WCHAR *file)
+{
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    if (!GetFileAttributesExW(file, GetFileExInfoStandard, &attributes)) return FALSE;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+    FILETIME created, exited, kernel, user;
+    DWORD code;
+    BOOL stale = (GetExitCodeProcess(process, &code) && code != STILL_ACTIVE)
+                 || (GetProcessTimes(process, &created, &exited, &kernel, &user)
+                     && CompareFileTime(&created, &attributes.ftLastWriteTime) > 0);
+    CloseHandle(process);
+    return stale;
+}
+
+/* A FLiNG trainer records the game process it attached to in
+ * %LOCALAPPDATA%\FLiNGTrainer\trainer-logs\<trainer>\info.ini ([Game] Pid) and
+ * empties the value when it exits. Closed by wineserver together with the game
+ * (or left behind by a crash) it never does. A new wineserver hands out the same
+ * process IDs again, so on the next start the game often has the recorded ID,
+ * and the trainer refuses to work: "Previous trainer instance did not exit
+ * properly or multiple instances of this trainer are running". A record whose
+ * process is gone, or started after the record was written, belongs to no
+ * running trainer: empty it the way the trainer itself would have. */
+static void clear_stale_trainer_records(void)
+{
+    WCHAR base[MAX_PATH], pattern[MAX_PATH + 32], file[2 * MAX_PATH], value[32];
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    _snwprintf(pattern, MAX_PATH + 32, L"%ls\\FLiNGTrainer\\trainer-logs\\*", base);
+    pattern[MAX_PATH + 31] = 0;
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(pattern, &found);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || found.cFileName[0] == L'.') continue;
+        _snwprintf(file, 2 * MAX_PATH, L"%ls\\FLiNGTrainer\\trainer-logs\\%ls\\info.ini", base, found.cFileName);
+        file[2 * MAX_PATH - 1] = 0;
+        GetPrivateProfileStringW(L"Game", L"Pid", L"", value, 32, file);
+        DWORD pid = wcstoul(value, NULL, 10);
+        if (!pid || !record_is_stale(pid, file)) continue;
+        BOOL cleared = WritePrivateProfileStringW(L"Game", L"Pid", L"", file);
+        log_line(L"%ls the stale game process %lu that %ls records", cleared ? L"cleared" : L"could not clear", pid,
+                 file);
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
 }
 
 static void start_watcher(DWORD pid, const WCHAR *path)
@@ -863,6 +915,8 @@ int main(void)
     WCHAR *slash = folder + length;
     while (slash > folder && *slash != L'\\' && *slash != L'/') slash--;
     if (slash > folder) *slash = 0;
+
+    if (!ce) clear_stale_trainer_records();
 
     STARTUPINFOW startup;
     ZeroMemory(&startup, sizeof(startup));
