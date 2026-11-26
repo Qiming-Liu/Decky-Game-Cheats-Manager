@@ -397,16 +397,25 @@ static void lengthen_pipe_waits(HANDLE process, DWORD pid, const WCHAR *path)
     log_line(L"could not lengthen the pipe waits of pid %lu: error %lu", pid, error);
 }
 
-/* Whether the process `pid` recorded in `file` is gone or newer than the record. */
-static BOOL record_is_stale(DWORD pid, const WCHAR *file)
+/* Whether the process `pid` recorded in `file` as `name` (may be empty) is gone,
+ * runs another program, or started after the record was written (a record dated
+ * in the future counts as stale too). */
+static BOOL record_is_stale(DWORD pid, const WCHAR *name, const WCHAR *file)
 {
     WIN32_FILE_ATTRIBUTE_DATA attributes;
     if (!GetFileAttributesExW(file, GetFileExInfoStandard, &attributes)) return FALSE;
+    /* Written "later than now": the clock went back since, so the times say nothing. */
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    if (CompareFileTime(&attributes.ftLastWriteTime, &now) > 0) return TRUE;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
     FILETIME created, exited, kernel, user;
-    DWORD code;
+    WCHAR image[MAX_PATH];
+    DWORD code, size = MAX_PATH;
     BOOL stale = (GetExitCodeProcess(process, &code) && code != STILL_ACTIVE)
+                 || (name[0] && QueryFullProcessImageNameW(process, 0, image, &size)
+                     && lstrcmpiW(file_name(image), name) != 0)
                  || (GetProcessTimes(process, &created, &exited, &kernel, &user)
                      && CompareFileTime(&created, &attributes.ftLastWriteTime) > 0);
     CloseHandle(process);
@@ -420,11 +429,12 @@ static BOOL record_is_stale(DWORD pid, const WCHAR *file)
  * process IDs again, so on the next start the game often has the recorded ID,
  * and the trainer refuses to work: "Previous trainer instance did not exit
  * properly or multiple instances of this trainer are running". A record whose
- * process is gone, or started after the record was written, belongs to no
- * running trainer: empty it the way the trainer itself would have. */
+ * process is gone, runs another program or started after the record was
+ * written belongs to no running trainer: empty it the way the trainer itself
+ * would have. */
 static void clear_stale_trainer_records(void)
 {
-    WCHAR base[MAX_PATH], pattern[MAX_PATH + 32], file[2 * MAX_PATH], value[32];
+    WCHAR base[MAX_PATH], pattern[MAX_PATH + 32], file[2 * MAX_PATH], value[32], name[MAX_PATH];
     DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
     if (!length || length >= MAX_PATH) return;
     _snwprintf(pattern, MAX_PATH + 32, L"%ls\\FLiNGTrainer\\trainer-logs\\*", base);
@@ -438,7 +448,9 @@ static void clear_stale_trainer_records(void)
         file[2 * MAX_PATH - 1] = 0;
         GetPrivateProfileStringW(L"Game", L"Pid", L"", value, 32, file);
         DWORD pid = wcstoul(value, NULL, 10);
-        if (!pid || !record_is_stale(pid, file)) continue;
+        if (!pid) continue;
+        GetPrivateProfileStringW(L"Game", L"Process", L"", name, MAX_PATH, file);
+        if (!record_is_stale(pid, name, file)) continue;
         BOOL cleared = WritePrivateProfileStringW(L"Game", L"Pid", L"", file);
         log_line(L"%ls the stale game process %lu that %ls records", cleared ? L"cleared" : L"could not clear", pid,
                  file);
