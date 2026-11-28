@@ -876,6 +876,25 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     return 0;
 }
 
+/* A WPF trainer window drawn through Direct3D (DXVK in Proton) can stay black
+ * under gamescope: taps reach it, but nothing on screen changes, so it seems to
+ * ignore them. Drawn in software it updates. WPF reads this per-user setting
+ * when it starts; a value the prefix already has is kept. Set here rather than
+ * by the launcher script: one more program in the script delays the trainer
+ * enough that a game it must precede starts first. */
+static void prefer_software_wpf(void)
+{
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Avalon.Graphics", 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) return;
+    if (RegQueryValueExW(key, L"DisableHWAcceleration", NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND) {
+        DWORD on = 1;
+        LONG result = RegSetValueExW(key, L"DisableHWAcceleration", 0, REG_DWORD, (const BYTE *)&on, sizeof(on));
+        log_line(L"%ls WPF software drawing for this prefix", result == ERROR_SUCCESS ? L"chose" : L"could not choose");
+    }
+    RegCloseKey(key);
+}
+
 int main(void)
 {
     init_log();
@@ -944,7 +963,10 @@ int main(void)
     while (slash > folder && *slash != L'\\' && *slash != L'/') slash--;
     if (slash > folder) *slash = 0;
 
-    if (!ce) clear_stale_trainer_records();
+    if (!ce) {
+        clear_stale_trainer_records();
+        prefer_software_wpf();
+    }
 
     STARTUPINFOW startup;
     ZeroMemory(&startup, sizeof(startup));
