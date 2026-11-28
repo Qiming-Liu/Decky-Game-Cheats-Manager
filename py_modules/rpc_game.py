@@ -30,15 +30,17 @@ class GameRpc:
             attach = (await asyncio.to_thread(plugin_settings.load))["auto_attach"]
             tables = [program for program in programs
                       if isinstance(program, str) and program.lower().endswith(tuple(trainer_table.TABLE_EXTENSIONS))]
+            # The launcher gives the bridge to the first table only (ct_bridge).
+            bridged = tables[:1]
             # A game that ended without the panel open leaves its session's
             # commands and state behind; a new Cheat Engine would replay an old
             # attach to a process ID that is now another program.
-            for program in tables:
+            for program in bridged:
                 try:
                     await asyncio.to_thread(ct_bridge.start, program)
                 except OSError as error:
                     decky.logger.warning("Cannot reset the table session for app %s: %s", app_id, error)
-            for program in tables if attach else []:
+            for program in bridged if attach else []:
                 ct_bridge.watch_attach(program, app_id, programs)
             # What Cheat Engine does while the game runs goes into the log.
             if tables:

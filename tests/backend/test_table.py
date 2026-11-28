@@ -65,6 +65,13 @@ class TableTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.table = self.root / "EldenRing.CT"
         self.table.write_text(TABLE, encoding="utf-8")
+        # The bridge folder is in the trainer library, not beside the table.
+        library = self.root / "library"
+        library.mkdir()
+        directory = patch.object(ct_bridge.library_settings, "directory", lambda: str(library))
+        directory.start()
+        self.addCleanup(directory.stop)
+        self.runtime = library / ct_bridge.RUNTIME
 
     def test_table_entries_keep_groups_types_and_options(self):
         read = trainer_table.read(str(self.table))
@@ -161,9 +168,9 @@ class TableTest(unittest.TestCase):
         self.assertNotIn("displayOnly", trainer_table.read(str(self.table))["entries"][0])
 
     @patch("ct_bridge.time.time_ns", return_value=1_000_000_000)
-    def test_bridge_numbers_commands_and_reads_state_beside_the_table(self, _clock):
+    def test_bridge_numbers_commands_and_reads_state_in_the_library(self, _clock):
         ct_bridge.start(str(self.table))
-        runtime = self.root / ct_bridge.RUNTIME
+        runtime = self.runtime
         self.assertTrue(runtime.is_dir())
         first = ct_bridge.send(str(self.table), {"id": 2, "active": True})
         second = ct_bridge.send(str(self.table), {"id": 3, "value": 100})
@@ -215,7 +222,7 @@ class TableTest(unittest.TestCase):
         # Cheat Engine's PID for the game, sent once after the second sighting.
         self.assertEqual(sent, [{"attach": 352}])
         # The folder Cheat Engine writes its state (and so its list) into exists before anything is sent.
-        self.assertTrue((self.root / ct_bridge.RUNTIME).is_dir())
+        self.assertTrue(self.runtime.is_dir())
         for bad in (0, -1, True, 1.5):
             with self.assertRaises(ValueError):
                 ct_bridge.send(str(self.table), {"attach": bad})
@@ -270,7 +277,7 @@ class TableTest(unittest.TestCase):
         import rpc_game
         processes = [{"pid": 30, "name": "Launcher.exe", "window": True}, {"pid": 50, "name": "Game.exe", "window": False}]
         ct_bridge.start(str(self.table))
-        (self.root / ct_bridge.RUNTIME / ct_bridge.STATE).write_text(
+        (self.runtime / ct_bridge.STATE).write_text(
             json.dumps({"pid": 30, "processes": processes, "entries": []}), encoding="utf-8")
         # The name comes from Cheat Engine's own list, not from what the panel sent.
         result = asyncio.run(rpc_game.GameRpc().attach_table(str(self.table), 50, "made-up.exe", "903"))
@@ -287,7 +294,7 @@ class TableTest(unittest.TestCase):
         import asyncio
         import rpc_game
         # A session that ended without the panel: an attach to a process ID that means nothing now.
-        runtime = self.root / ct_bridge.RUNTIME
+        runtime = self.runtime
         runtime.mkdir()
         (runtime / ct_bridge.COMMANDS).write_text('{"n": 5, "attach": 372}\n', encoding="utf-8")
         (runtime / ct_bridge.STATE).write_text(json.dumps({"pid": 372, "entries": []}), encoding="utf-8")

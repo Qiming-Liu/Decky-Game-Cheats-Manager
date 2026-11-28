@@ -2,8 +2,9 @@
 -- lets the plugin's Quick Access panel read and switch the open table's
 -- entries while a game runs.
 --
--- The launcher starts Cheat Engine with GCM_TABLE set to the table's path.
--- Next to that table, in `.gcm-runtime/`:
+-- The launcher starts Cheat Engine with GCM_TABLE set to the table's path and
+-- GCM_RUNTIME to the bridge folder, `.gcm-runtime/` in the trainer library
+-- (older launchers set no GCM_RUNTIME: then it is next to the table). In it:
 --   commands.jsonl  one command per line, appended by the plugin:
 --                   {"n":1,"id":1034,"active":true}  {"n":2,"id":1041,"value":"100"}
 --                   {"n":3,"all":false}  {"n":4,"attach":"game.exe"}
@@ -422,8 +423,8 @@ local function outcome(command)
   return text
 end
 
-local function readCommands(folder)
-  local file = io.open(folder .. "\\" .. RUNTIME .. "\\commands.jsonl", "r")
+local function readCommands(runtime)
+  local file = io.open(runtime .. "\\commands.jsonl", "r")
   if not file then return end
   for line in file:lines() do
     local command = decode(line)
@@ -545,10 +546,10 @@ local function readScriptErrors()
   end
 end
 
-local function writeState(folder, fileName)
+local function writeState(runtime, fileName)
   local text = encode(snapshot(fileName))
   if text == lastState then return end
-  local target = folder .. "\\" .. RUNTIME .. "\\state.json"
+  local target = runtime .. "\\state.json"
   local temporary = target .. ".tmp"
   local file = io.open(temporary, "w")
   if not file then return end
@@ -599,6 +600,8 @@ end
 local function tick()
   local folder, fileName = tableFolder()
   if not folder then return end
+  local runtime = os.getenv("GCM_RUNTIME")
+  if not runtime or runtime == "" then runtime = folder .. "\\" .. RUNTIME end
   if pendingAttach and getOpenedProcessID() == 0 then
     pcall(openProcess, pendingAttach)
   else
@@ -607,7 +610,7 @@ local function tick()
   local switchOk, switching = pcall(switchTo32Bit)
   if not switchOk then log("32-bit switch failed: " .. tostring(switching)) end
   if switchOk and switching then return end
-  readCommands(folder)
+  readCommands(runtime)
   pcall(checkActivating, getAddressList())
   pcall(logWindows)
   pcall(readScriptErrors)
@@ -616,7 +619,7 @@ local function tick()
     processes = readProcesses()
     processTick = PROCESS_TICKS
   end
-  writeState(folder, fileName)
+  writeState(runtime, fileName)
 end
 
 -- Each tick runs on Cheat Engine's main thread, which also draws its windows:

@@ -42,7 +42,8 @@ def migrate(source: Path, target: Path, save):
     children = [p for p in children if not p.name.startswith((".gcm-download-", ".gcm-import-", ".gcm-migrate-"))]
     # The launcher's files stay, so launch options naming them keep working;
     # the launcher writes its own copy into the new folder.
-    children = [p for p in children if p.name not in (".gcm.bat", ".gcm-start.exe", ".gcm-pipewait.dll", ".gcm-launch.log")]
+    children = [p for p in children if p.name not in (".gcm.bat", ".gcm-start.exe", ".gcm-pipewait.dll", ".gcm-launch.log",
+                                                      ".gcm-runtime")]
     moves, merged = _moves(children, target)
     if any(os.path.lexists(destination) for _, destination in moves):
         raise ValueError("library_conflict")

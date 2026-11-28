@@ -53,6 +53,8 @@ LEGACY_STARTER_NAME = "gcm-start.exe"
 STARTER = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-start.exe")
 PIPE_WAIT = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-pipewait.dll")
 CE_CONTEXT = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-ce-context.dll")
+# A link to a library whose path has no ASCII form for Cheat Engine (see _alias).
+ALIAS = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "library")
 _lock = threading.Lock()
 
 
@@ -60,13 +62,15 @@ _lock = threading.Lock()
 CHINESE = {"schinese", "tchinese"}
 
 
-def _render(settings: dict, language: str = "") -> str:
+def _render(settings: dict, language: str = "", alias: str = "") -> str:
+    """The script's text. `alias` is the library's folder as an ASCII Windows
+    path ending in a backslash (see _alias), or empty."""
     # Each step is appended to the launch log, which the plugin copies into its own.
     def log(text: str) -> str:
         return f'echo %date% %time% launcher: {text}>>"%~dp0{LOG_NAME}"'
     lines = ["@echo off", "rem Written by DeckyGCM. Starts the programs named after it, in order.",
              "rem A program without a drive letter is relative to this folder.",
-             f'set "GCM_START=%~dp0{STARTER_NAME}"', log("started")]
+             f'set "GCM_START=%~dp0{STARTER_NAME}"', f'set "GCM_HOME={alias}"', log("started")]
     delay = settings["launch_delay"]
     if delay:
         # `timeout` returns at once without a console; ping waits about one second per echo.
@@ -74,10 +78,15 @@ def _render(settings: dict, language: str = "") -> str:
     lines += [":next", 'if "%~1"=="" goto :eof',
               'if not "%~1"=="--ce" goto program',
               'set "GCM_CE=%~2"',
+              # Cheat Engine opens its own autorun scripts by ANSI paths too: one
+              # in the library starts through the alias when there is one.
+              'if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%~2"',
               'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"',
               'for %%i in ("%GCM_CE%") do set "GCM_CE_DIR=%%~dpi"',
               "shift", "shift", "goto next",
               ":program", 'set "GCM_PROGRAM=%~1"',
+              'set "GCM_PROGRAM_HOME="',
+              'if defined GCM_HOME if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM_HOME=%GCM_HOME%%~1"',
               'if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"',
               'for %%i in ("%GCM_PROGRAM%") do set "GCM_FOLDER=%%~dpi"',
               'for %%i in ("%GCM_PROGRAM%") do set "GCM_TYPE=%%~xi"',
@@ -89,8 +98,8 @@ def _render(settings: dict, language: str = "") -> str:
               '"%GCM_START%" "%GCM_PROGRAM%" && goto started',
               ":plain", log('start "%GCM_PROGRAM%"'),
               'start "" /d "%GCM_FOLDER%" "%GCM_PROGRAM%"', "goto started",
-              # Cheat Engine learns the table from the environment: the plugin's autorun
-              # script keeps its bridge files next to it. Its first-run question (CEShare)
+              # Cheat Engine learns the table from the environment, and the plugin's
+              # autorun script where to keep its bridge files. Its first-run question (CEShare)
               # and the "restore after crash" question are answered beforehand: a game
               # hides them.
               ":table", 'if not defined GCM_CE ' + log('no Cheat Engine for "%GCM_PROGRAM%"'),
@@ -103,6 +112,16 @@ def _render(settings: dict, language: str = "") -> str:
               # ANSI code page, where a Chinese folder name turns into "?". The
               # 8.3 short paths name the same places in plain ASCII.
               'for %%i in ("%GCM_PROGRAM%") do set "GCM_TABLE=%%~si"',
+              'if defined GCM_PROGRAM_HOME for %%i in ("%GCM_PROGRAM_HOME%") do set "GCM_TABLE=%%~si"',
+              # Wine makes no short names below a folder it cannot list
+              # (Android's /storage), so the table's folder may stay
+              # unreadable to Lua. The bridge files live in this script's
+              # folder instead, for the first table only (see ct_bridge).
+              # A library in such a place is reached through its ASCII alias.
+              'set "GCM_RUNTIME=%~dps0.gcm-runtime"',
+              'if defined GCM_HOME set "GCM_RUNTIME=%GCM_HOME%.gcm-runtime"',
+              'if defined GCM_BRIDGED set "GCM_RUNTIME="',
+              'set "GCM_BRIDGED=1"',
               # Cheat Engine refuses a signed table (a <Signature> element) under
               # Wine. Such a table is not given to it: the bridge opens it from
               # GCM_TABLE with the signature removed in memory (GCM_UNSIGN).
@@ -112,6 +131,7 @@ def _render(settings: dict, language: str = "") -> str:
               # The bridge starts the 32-bit Cheat Engine through the starter
               # when the game is 32-bit (see decky_gcm.lua); same ANSI reason.
               'for %%i in ("%GCM_START%") do set "GCM_STARTER=%%~si"',
+              f'if defined GCM_HOME set "GCM_STARTER=%GCM_HOME%{STARTER_NAME}"',
               'for %%i in ("%GCM_CE%") do set "GCM_LOG=%%~dpsiautorun\\decky_gcm.log"',
               # Cheat Engine takes its language from LANG, before its own settings.
               f'set "LANG={"zh_CN" if language in CHINESE else "en_US"}"',
@@ -175,22 +195,55 @@ def _write(file: Path, text: str):
     _replace(file, text.encode("ascii"))
 
 
+def _windows(path: str) -> str:
+    return "Z:" + path.replace("/", "\\")
+
+
+def _alias(library: Path) -> str:
+    """The library as an ASCII Windows path ending in a backslash, or empty.
+
+    Cheat Engine's Lua opens files by ANSI paths, so the script names the
+    library's files to it by their 8.3 short paths. Wine makes none below a
+    folder it cannot list, such as Android's /storage. A library whose path is
+    not plain ASCII is then reached through a link in the plugin's own data
+    folder, whose path is; elsewhere no link is kept."""
+    link = Path(ALIAS)
+    try:
+        if _windows(str(library)).isascii():
+            if link.is_symlink():
+                link.unlink()
+            return ""
+        alias = _windows(str(link)) + "\\"
+        if not alias.isascii() or any(char in alias for char in '%"'):
+            return ""
+        if not link.is_symlink() or os.readlink(link) != str(library):
+            link.parent.mkdir(parents=True, exist_ok=True)
+            temporary = link.with_name(link.name + ".tmp")
+            temporary.unlink(missing_ok=True)
+            temporary.symlink_to(library, target_is_directory=True)
+            os.replace(temporary, link)
+        return alias
+    except OSError as error:
+        decky.logger.warning("Could not link the library for Cheat Engine: %s", error)
+        return ""
+
+
 def script() -> dict:
     """Writes the scripts for the current settings where they differ.
 
     Returns the script new launch options use (the library's, or the legacy
     one when the library cannot be written) and the earlier paths still
     recognized."""
-    text = _render(plugin_settings.load(), steam_library.language())
+    settings, language = plugin_settings.load(), steam_library.language()
     legacy = Path(LEGACY_PATH)
     with _lock:
-        _write(legacy, text)
+        _write(legacy, _render(settings, language))
         (legacy.parent / LEGACY_STARTER_NAME).unlink(missing_ok=True)
         try:
             library = Path(library_settings.directory()).resolve()
             library.mkdir(parents=True, exist_ok=True)
             current = library / NAME
-            _write(current, text)
+            _write(current, _render(settings, language, _alias(library)))
         except OSError as error:
             decky.logger.warning("Could not write the launcher into the library: %s", error)
             return {"path": str(legacy), "legacy": []}

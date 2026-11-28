@@ -24,6 +24,7 @@ class LauncherTest(unittest.TestCase):
                                     (launcher, "STARTER", str(self.root / "plugin/bin/gcm-start.exe")),
                                     (launcher, "PIPE_WAIT", str(self.root / "plugin/bin/gcm-pipewait.dll")),
                                     (launcher, "CE_CONTEXT", str(self.root / "plugin/bin/gcm-ce-context.dll")),
+                                    (launcher, "ALIAS", str(self.root / "data/library")),
                                     (library_settings, "SETTINGS_PATH", str(self.root / "library.json")),
                                     (library_settings, "DEFAULT_DIRECTORY", str(self.library)),
                                     (plugin_settings, "PATH", str(self.root / "settings.json"))):
@@ -46,8 +47,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
 
     def test_relative_programs_start_from_the_script_folder(self):
-        self.assertIn('set "GCM_PROGRAM=%~1"\r\nif not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n',
-                      self.read())
+        self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n', self.read())
 
     def test_script_follows_the_shared_settings(self):
         text = self.read()
@@ -60,7 +60,14 @@ class LauncherTest(unittest.TestCase):
         # Cheat Engine is told the table, and where to log, by ASCII short paths.
         self.assertIn('for %%i in ("%GCM_PROGRAM%") do set "GCM_TABLE=%%~si"\r\n', text)
         self.assertIn('for %%i in ("%GCM_START%") do set "GCM_STARTER=%%~si"\r\n', text)
-        self.assertIn('set "GCM_LOG=%%~dpsiautorun\\decky_gcm.log"\r\nset "LANG=en_US"\r\nreg add "HKCU\\Software\\Cheat Engine\\ceshare" /v enabled /d 0 /f >nul 2>&1', text)
+        # The bridge folder is in the library, by its short path, and for the first table only.
+        self.assertIn('set "GCM_RUNTIME=%~dps0.gcm-runtime"\r\n', text)
+        self.assertIn('if defined GCM_BRIDGED set "GCM_RUNTIME="\r\nset "GCM_BRIDGED=1"\r\n', text)
+        self.assertIn('for %%i in ("%GCM_CE%") do set "GCM_LOG=%%~dpsiautorun\\decky_gcm.log"\r\n', text)
+        self.assertIn('set "LANG=en_US"\r\nreg add "HKCU\\Software\\Cheat Engine\\ceshare" /v enabled /d 0 /f >nul 2>&1', text)
+        # A library with an ASCII path is named by its short paths, with no link.
+        self.assertIn('set "GCM_HOME="\r\n', text)
+        self.assertFalse(Path(launcher.ALIAS).is_symlink())
         # The welcome question and the table Lua question are answered once; a later choice stays.
         for name in ("First Time User", "LuaScriptAction"):
             self.assertIn(f'reg query "HKCU\\Software\\Cheat Engine" /v "{name}" >nul 2>&1 || '
@@ -78,6 +85,31 @@ class LauncherTest(unittest.TestCase):
         self.assertIn("ping -n 11 127.0.0.1 >nul", text)
         self.assertNotIn(':started\r\ngoto :eof', text)
         self.assertTrue(text.endswith("shift\r\ngoto next\r\n"))
+
+    def test_a_library_without_an_ascii_path_is_named_through_a_link(self):
+        library = self.root / "修改器"
+        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(library)})
+        try:
+            (self.root / "probe").symlink_to(self.root, target_is_directory=True)
+        except OSError:
+            self.skipTest("needs symbolic links")
+        text = self.read()
+        link = Path(launcher.ALIAS)
+        self.assertEqual(link.resolve(), library.resolve())
+        alias = "Z:" + str(link).replace("/", "\\") + "\\"
+        self.assertIn(f'set "GCM_HOME={alias}"\r\n', text)
+        # Cheat Engine starts through it, and everything Lua opens goes through it:
+        # the bridge folder, the starter, the log, a library table.
+        self.assertIn('if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%~2"\r\n'
+                      'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"\r\n', text)
+        self.assertIn('if defined GCM_HOME set "GCM_RUNTIME=%GCM_HOME%.gcm-runtime"\r\n', text)
+        self.assertIn('if defined GCM_HOME set "GCM_STARTER=%GCM_HOME%.gcm-start.exe"\r\n', text)
+        self.assertIn('if defined GCM_PROGRAM_HOME for %%i in ("%GCM_PROGRAM_HOME%") do set "GCM_TABLE=%%~si"', text)
+        # The old place keeps the plain script; an ASCII library again drops the link.
+        self.assertIn('set "GCM_HOME="\r\n', (self.root / "launch.bat").read_bytes().decode("ascii"))
+        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.library)})
+        launcher.script()
+        self.assertFalse(link.is_symlink())
 
     def test_cheat_engine_speaks_chinese_only_when_steam_does(self):
         for steam, expected in (("schinese", "zh_CN"), ("tchinese", "zh_CN"), ("japanese", "en_US"), ("", "en_US")):

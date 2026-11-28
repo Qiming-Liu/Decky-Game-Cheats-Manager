@@ -1,9 +1,13 @@
 """The file bridge to Cheat Engine while a game runs with a table.
 
-The plugin appends numbered commands to `.gcm-runtime/commands.jsonl` next to
-the table; the autorun script inside Cheat Engine (resources/decky_gcm.lua)
-applies them and writes `.gcm-runtime/state.json`. The folder sits beside the
-table, which the launch options already share with the game's container.
+The plugin appends numbered commands to `.gcm-runtime/commands.jsonl` in the
+trainer library; the autorun script inside Cheat Engine (resources/decky_gcm.lua)
+applies them and writes `.gcm-runtime/state.json`. The launcher, which lives in
+the library, names that folder to Cheat Engine by its ASCII short path
+(GCM_RUNTIME): Cheat Engine's Lua opens files by ANSI paths, and a table's own
+folder can have no ASCII form. Wine makes no short names below a folder it
+cannot list, such as Android's /storage. Only the first table a game starts
+gets the bridge; the panel shows that one.
 """
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from pathlib import Path
 
 import attach_memory
 import game_window
+import library_settings
 import trainer_table
 
 RUNTIME = ".gcm-runtime"
@@ -48,7 +53,9 @@ def _table(path: str) -> Path:
 
 
 def runtime_dir(table: str) -> Path:
-    return _table(table).parent / RUNTIME
+    """The bridge folder, beside the launcher script the library holds (launcher.script)."""
+    _table(table)
+    return Path(library_settings.directory()).resolve() / RUNTIME
 
 
 def start(table: str) -> None:
