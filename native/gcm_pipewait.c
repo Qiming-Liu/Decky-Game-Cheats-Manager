@@ -1,7 +1,8 @@
 /*
- * Helps FLiNG trainers run under FEX on ARM. The starter loads this library
- * into a 64-bit program that imports WaitNamedPipeW; it changes only that
- * program's own imports, in memory.
+ * Helps FLiNG trainers run under Wine: under FEX on ARM, and against 32-bit
+ * games. The starter loads this library into a 64-bit program that imports
+ * WaitNamedPipeW; it changes only that program's own imports and the function
+ * addresses it keeps, in memory.
  *
  * Pipe waits: FLiNG trainers start their window as a separate .NET part and
  * wait for it with WaitNamedPipeW, 10 ms at a time, a fixed number of times
@@ -32,10 +33,20 @@
  * FEX never hears of a new cave, refuses to run it, and the game crashes on
  * its first jump into one. The game is opened with that right as well.
  *
+ * Module lists: a trainer finds the game's code through a Toolhelp module
+ * snapshot. Asked by a 64-bit program about a 32-bit game, Wine fails that
+ * snapshot with ERROR_PARTIAL_COPY, so the trainer searches an empty range
+ * and reports "Address not found". Wine does list the same modules through
+ * EnumProcessModulesEx; when the snapshot fails that way, the modules come
+ * from there instead. A snapshot that works is not changed.
+ *
  * Nothing else is touched. A program with none of these imports gets nothing
  * patched, and the library unloads.
  */
 #include <windows.h>
+#include <tlhelp32.h>
+#include <psapi.h>
+#include <stddef.h>
 #include <string.h>
 
 #define SCALE 20
@@ -216,11 +227,186 @@ static LPVOID WINAPI near_alloc(HANDLE process, LPVOID address, SIZE_T size, DWO
     return memory;
 }
 
+typedef HANDLE(WINAPI *create_snapshot)(DWORD, DWORD);
+typedef BOOL(WINAPI *module_walk_w)(HANDLE, MODULEENTRY32W *);
+typedef BOOL(WINAPI *module_walk_a)(HANDLE, MODULEENTRY32 *);
+typedef BOOL(WINAPI *close_handle)(HANDLE);
+
+static create_snapshot original_snapshot;
+static module_walk_w original_first_w, original_next_w;
+static module_walk_a original_first_a, original_next_a;
+static close_handle original_close;
+
+#define MODULE_FLAGS (TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32)
+#define LISTS 16
+#define MODULE_LIMIT 1024
+
+/* A module list made here, served through the snapshot handle the trainer got. */
+struct module_list {
+    HANDLE handle;
+    MODULEENTRY32W *modules;
+    int count, next;
+};
+static struct module_list lists[LISTS];
+static SRWLOCK list_lock = SRWLOCK_INIT;
+
+/* The process's modules as Toolhelp entries; the count, or -1. */
+static int list_modules(DWORD pid, MODULEENTRY32W **result)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process) return -1;
+    HMODULE *handles = HeapAlloc(GetProcessHeap(), 0, MODULE_LIMIT * sizeof(HMODULE));
+    MODULEENTRY32W *modules = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MODULE_LIMIT * sizeof(MODULEENTRY32W));
+    DWORD needed = 0;
+    int count = -1;
+    if (handles && modules && K32EnumProcessModulesEx(process, handles, MODULE_LIMIT * sizeof(HMODULE), &needed, LIST_MODULES_ALL)) {
+        count = 0;
+        for (DWORD i = 0; i < needed / sizeof(HMODULE) && i < MODULE_LIMIT; i++) {
+            MODULEINFO info;
+            if (!K32GetModuleInformation(process, handles[i], &info, sizeof(info))) continue;
+            MODULEENTRY32W *entry = &modules[count++];
+            entry->dwSize = sizeof(*entry);
+            entry->th32ModuleID = 1;
+            entry->th32ProcessID = pid;
+            entry->GlblcntUsage = entry->ProccntUsage = 0xFFFF;
+            entry->modBaseAddr = info.lpBaseOfDll;
+            entry->modBaseSize = info.SizeOfImage;
+            entry->hModule = handles[i];
+            K32GetModuleBaseNameW(process, handles[i], entry->szModule, MAX_MODULE_NAME32 + 1);
+            K32GetModuleFileNameExW(process, handles[i], entry->szExePath, MAX_PATH);
+        }
+    }
+    CloseHandle(process);
+    if (handles) HeapFree(GetProcessHeap(), 0, handles);
+    if (count < 0 && modules) HeapFree(GetProcessHeap(), 0, modules);
+    *result = count < 0 ? NULL : modules;
+    return count;
+}
+
+static HANDLE WINAPI listing_snapshot(DWORD flags, DWORD pid)
+{
+    HANDLE snapshot = original_snapshot(flags, pid);
+    if (snapshot != INVALID_HANDLE_VALUE || !(flags & MODULE_FLAGS)) return snapshot;
+    DWORD error = GetLastError();
+    MODULEENTRY32W *modules;
+    int count = error == ERROR_PARTIAL_COPY ? list_modules(pid ? pid : GetCurrentProcessId(), &modules) : -1;
+    if (count < 0) {
+        SetLastError(error);
+        return INVALID_HANDLE_VALUE;
+    }
+    /* What else was asked for (processes, threads) still comes from a real snapshot. */
+    DWORD rest = flags & ~(DWORD)MODULE_FLAGS & ~(DWORD)TH32CS_INHERIT;
+    snapshot = rest ? original_snapshot(flags & ~(DWORD)MODULE_FLAGS, pid) : CreateEventW(NULL, TRUE, FALSE, NULL);
+    struct module_list *slot = NULL;
+    AcquireSRWLockExclusive(&list_lock);
+    for (int i = 0; i < LISTS && snapshot && snapshot != INVALID_HANDLE_VALUE; i++)
+        if (!lists[i].handle) {
+            slot = &lists[i];
+            slot->handle = snapshot;
+            slot->modules = modules;
+            slot->count = count;
+            slot->next = 0;
+            break;
+        }
+    ReleaseSRWLockExclusive(&list_lock);
+    if (!slot) {
+        HeapFree(GetProcessHeap(), 0, modules);
+        if (snapshot && snapshot != INVALID_HANDLE_VALUE) original_close(snapshot);
+        SetLastError(error);
+        return INVALID_HANDLE_VALUE;
+    }
+    SetLastError(ERROR_SUCCESS);
+    return snapshot;
+}
+
+/* The next entry of a list made here: 1 found, 0 at the end, -1 when the handle is not one of these lists. */
+static int walk(HANDLE snapshot, BOOL first, MODULEENTRY32W *entry)
+{
+    int found = -1;
+    AcquireSRWLockExclusive(&list_lock);
+    for (int i = 0; i < LISTS; i++) {
+        struct module_list *list = &lists[i];
+        if (!list->handle || list->handle != snapshot) continue;
+        if (first) list->next = 0;
+        found = list->next < list->count;
+        if (found) *entry = list->modules[list->next++];
+        break;
+    }
+    ReleaseSRWLockExclusive(&list_lock);
+    if (found == 0) SetLastError(ERROR_NO_MORE_FILES);
+    return found;
+}
+
+static BOOL walk_w(HANDLE snapshot, MODULEENTRY32W *entry, BOOL first)
+{
+    if (!entry || entry->dwSize < sizeof(*entry)) return (first ? original_first_w : original_next_w)(snapshot, entry);
+    MODULEENTRY32W found;
+    int result = walk(snapshot, first, &found);
+    if (result < 0) return (first ? original_first_w : original_next_w)(snapshot, entry);
+    if (result) *entry = found;
+    return result;
+}
+
+static BOOL walk_a(HANDLE snapshot, MODULEENTRY32 *entry, BOOL first)
+{
+    if (!entry || entry->dwSize < sizeof(*entry)) return (first ? original_first_a : original_next_a)(snapshot, entry);
+    MODULEENTRY32W found;
+    int result = walk(snapshot, first, &found);
+    if (result < 0) return (first ? original_first_a : original_next_a)(snapshot, entry);
+    if (!result) return FALSE;
+    DWORD size = entry->dwSize;
+    memcpy(entry, &found, offsetof(MODULEENTRY32, szModule));
+    entry->dwSize = size;
+    WideCharToMultiByte(CP_ACP, 0, found.szModule, -1, entry->szModule, sizeof(entry->szModule), NULL, NULL);
+    WideCharToMultiByte(CP_ACP, 0, found.szExePath, -1, entry->szExePath, sizeof(entry->szExePath), NULL, NULL);
+    return TRUE;
+}
+
+static BOOL WINAPI first_module_w(HANDLE snapshot, MODULEENTRY32W *entry) { return walk_w(snapshot, entry, TRUE); }
+static BOOL WINAPI next_module_w(HANDLE snapshot, MODULEENTRY32W *entry) { return walk_w(snapshot, entry, FALSE); }
+static BOOL WINAPI first_module_a(HANDLE snapshot, MODULEENTRY32 *entry) { return walk_a(snapshot, entry, TRUE); }
+static BOOL WINAPI next_module_a(HANDLE snapshot, MODULEENTRY32 *entry) { return walk_a(snapshot, entry, FALSE); }
+
+/* Closing a snapshot made here also drops its list. */
+static BOOL WINAPI closing_handle(HANDLE handle)
+{
+    AcquireSRWLockExclusive(&list_lock);
+    for (int i = 0; i < LISTS; i++)
+        if (lists[i].handle && lists[i].handle == handle) {
+            HeapFree(GetProcessHeap(), 0, lists[i].modules);
+            lists[i].handle = NULL;
+            lists[i].modules = NULL;
+        }
+    ReleaseSRWLockExclusive(&list_lock);
+    return original_close(handle);
+}
+
+/* A replacement for a module function, keeping the real one; NULL for other names. */
+static FARPROC replace_snapshot_function(LPCSTR name, FARPROC found)
+{
+    static const struct { const char *name; void **original; void *replacement; } table[] = {
+        {"CreateToolhelp32Snapshot", (void **)&original_snapshot, (void *)listing_snapshot},
+        {"Module32FirstW", (void **)&original_first_w, (void *)first_module_w},
+        {"Module32NextW", (void **)&original_next_w, (void *)next_module_w},
+        {"Module32First", (void **)&original_first_a, (void *)first_module_a},
+        {"Module32Next", (void **)&original_next_a, (void *)next_module_a},
+        {"CloseHandle", (void **)&original_close, (void *)closing_handle},
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+        if (!strcmp(name, table[i].name)) {
+            if (!*table[i].original) *table[i].original = (void *)found;
+            return (FARPROC)table[i].replacement;
+        }
+    return NULL;
+}
+
 /* Hands out this library's functions in place of the real ones; every other lookup is unchanged. */
 static FARPROC WINAPI lookup(HMODULE module, LPCSTR name)
 {
     FARPROC found = original_lookup(module, name);
     if (!found || (ULONG_PTR)name < 0x10000) return found;
+    FARPROC replacement = replace_snapshot_function(name, found);
+    if (replacement) return replacement;
     if (!strcmp(name, "OpenProcess")) {
         original_open = (open_process)(void (*)(void))found;
         return (FARPROC)(void (*)(void))notifying_open;
@@ -267,13 +453,51 @@ static int patch_imports(HMODULE module, const char *function, void *replacement
     return patched;
 }
 
+/*
+ * Points copies of a function's address the program keeps in its own writable data at a replacement; returns
+ * how many. Trainers look some functions up once at start, before the starter loads this library, and keep
+ * the address in a variable: neither the import nor the lookup is seen then.
+ */
+static int patch_stored(HMODULE module, void *real, void *replacement)
+{
+    BYTE *base = (BYTE *)module;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(nt);
+    int patched = 0;
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++, section++) {
+        if (!(section->Characteristics & IMAGE_SCN_MEM_WRITE) || (section->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        ULONG_PTR *slot = (ULONG_PTR *)(base + section->VirtualAddress);
+        SIZE_T count = section->Misc.VirtualSize / sizeof(ULONG_PTR);
+        for (SIZE_T j = 0; j < count; j++)
+            if (slot[j] == (ULONG_PTR)real) {
+                slot[j] = (ULONG_PTR)replacement;
+                patched++;
+            }
+    }
+    return patched;
+}
+
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
 {
     (void)self;
     (void)reserved;
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
-    HMODULE program = GetModuleHandleW(NULL);
+    HMODULE program = GetModuleHandleW(NULL), kernel = GetModuleHandleW(L"kernel32.dll");
+    /* The module functions keep working for handles this library did not make, however they were reached. */
+    static const char *const snapshot_functions[] = {
+        "CreateToolhelp32Snapshot", "Module32FirstW", "Module32NextW", "Module32First", "Module32Next", "CloseHandle",
+    };
+    for (size_t i = 0; i < sizeof(snapshot_functions) / sizeof(snapshot_functions[0]); i++) {
+        FARPROC real = kernel ? GetProcAddress(kernel, snapshot_functions[i]) : NULL;
+        if (!real) return FALSE;
+        replace_snapshot_function(snapshot_functions[i], real);
+    }
     int patched = patch_imports(program, "WaitNamedPipeW", (void *)patient_wait, (void **)&original_wait);
+    for (size_t i = 0; i < sizeof(snapshot_functions) / sizeof(snapshot_functions[0]); i++) {
+        void *original = NULL, *replacement = (void *)replace_snapshot_function(snapshot_functions[i], NULL);
+        patched += patch_imports(program, snapshot_functions[i], replacement, &original);
+        patched += patch_stored(program, (void *)GetProcAddress(kernel, snapshot_functions[i]), replacement);
+    }
     patched += patch_imports(program, "GetProcAddress", (void *)lookup, (void **)&original_lookup);
     patched += patch_imports(program, "WriteProcessMemory", (void *)unlocking_write, (void **)&original_write);
     patched += patch_imports(program, "VirtualAllocEx", (void *)near_alloc, (void **)&original_alloc);
