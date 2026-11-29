@@ -220,7 +220,7 @@ def rank(processes: list, app_id: str, programs: list[str] = (), proc: Path = PR
 
 
 def windows(app_id: str, programs: list[str], proc: Path = PROC, read=_root_properties,
-            describe=window_properties) -> dict:
+            describe=window_properties, boxes: frozenset[str] = frozenset()) -> dict:
     """The game's window, the window on screen, and whether that one is a trainer's.
 
     Several windows that are not a trainer's (a launcher beside the game)
@@ -230,9 +230,17 @@ def windows(app_id: str, programs: list[str], proc: Path = PROC, read=_root_prop
     game over it would hide the question, and the program waits for it.
     With a trainer's main window in front, hidden_dialog names a dialog of a
     trainer that gamescope does not show; trainer_windows lists every window
-    of the trainers."""
+    of the trainers.
+
+    A message box without an owner window is typed like any other window, so
+    a window whose title is one of `boxes`, the titles of the message boxes
+    the starter saw the trainers show, counts as a dialog too."""
     if not app_id.isdigit():
         raise ValueError("Invalid app ID.")
+
+    def is_dialog(info: dict) -> bool:
+        return bool(info.get("dialog")) or (bool(info.get("name")) and info.get("name") in boxes)
+
     names = {_base(program) for program in programs if isinstance(program, str) and program}
     focused, own, display = _focusable(app_id, read)
     trainers = {window for window, pid in own if _ours(pid, names, proc)}
@@ -240,7 +248,7 @@ def windows(app_id: str, programs: list[str], proc: Path = PROC, read=_root_prop
     game = max(games, key=lambda item: _resident(item[1], proc))[0] if games else 0
     in_front = focused in trainers
     owner = next((pid for window, pid in own if window == focused), 0)
-    dialog = in_front and bool(_properties(describe, display, focused, owner).get("dialog"))
+    dialog = in_front and is_dialog(_properties(describe, display, focused, owner))
     hidden = 0
     if in_front and not dialog:
         # Steam keeps gamescope on the window it was told to show, so a message
@@ -249,6 +257,6 @@ def windows(app_id: str, programs: list[str], proc: Path = PROC, read=_root_prop
         # trainer's own dialog comes first.
         behind = sorted((pid != owner, window, pid) for window, pid in own if window in trainers and window != focused)
         hidden = next((window for _, window, pid in behind
-                       if _properties(describe, display, window, pid).get("dialog")), 0)
+                       if is_dialog(_properties(describe, display, window, pid))), 0)
     return {"game": game, "focused": focused, "trainer_in_front": in_front and not dialog, "dialog_in_front": dialog,
             "hidden_dialog": hidden, "trainer_windows": sorted(trainers)}

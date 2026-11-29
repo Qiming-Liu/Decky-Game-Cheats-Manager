@@ -91,6 +91,25 @@ class GameWindowTest(unittest.TestCase):
         seen["GAMESCOPE_FOCUSED_WINDOW"] = [41943041]
         self.assertEqual(windows()["hidden_dialog"], 0)
 
+    def test_an_ownerless_message_box_is_known_by_the_title_the_starter_saw(self):
+        # Values seen on the ROG, 2026-11-29: the Dragon's Dogma trainer's "Error
+        # Message" boxes have no owner, so X types them like any window.
+        self.process(13521, [r"Z:\home\deck\Games\DDDA\DDDA.exe"], 900)
+        self.process(13511, [r"Z:\home\deck\DeckyGCM\DDDA\Trainer.exe"], 100)
+        seen = {"GAMESCOPE_FOCUSED_WINDOW": [33554442],
+                "GAMESCOPE_FOCUSABLE_WINDOWS": [69206017, 3815847165, 13511, 33554442, 3815847165, 13511,
+                                                41943041, 3815847165, 13521]}
+        names = {69206017: "Error Message", 33554442: "Dragon's Dogma: Dark Arisen Trainer", 41943041: "DDDA"}
+        owners = {69206017: 13511, 33554442: 13511, 41943041: 13521}
+        describe = lambda display, window: {"name": names.get(window, ""), "dialog": False, "pid": owners.get(window, 0)}
+        read = lambda display: seen if display == ":0" else {}
+        windows = lambda boxes: game_window.windows("3815847165", ["/home/deck/DeckyGCM/DDDA/Trainer.exe"], self.proc,
+                                                    read, describe, boxes)
+        self.assertEqual(windows(frozenset())["hidden_dialog"], 0)
+        self.assertEqual(windows(frozenset({"Error Message"}))["hidden_dialog"], 69206017)
+        seen["GAMESCOPE_FOCUSED_WINDOW"] = [69206017]
+        self.assertEqual(windows(frozenset({"Error Message"}))["dialog_in_front"], True)
+
     def test_processes_are_ranked_window_first_then_steams_program_then_memory(self):
         app = "42"
         none = lambda display: {}

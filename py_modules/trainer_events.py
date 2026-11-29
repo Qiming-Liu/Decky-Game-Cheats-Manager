@@ -112,6 +112,17 @@ def _log_new(app_id: str, session: dict, events: list[dict]):
                           event["kind"], f": {text}" if text else "")
 
 
+def box_titles(app_id: str, files: list[Path] | None = None) -> frozenset[str]:
+    """The titles of the message boxes the game's programs showed in its session."""
+    with _lock:
+        session = _sessions.get(app_id)
+    if not session:
+        return frozenset()
+    events = read(files if files is not None else events_files(), session["since"])
+    return frozenset(title for event in events if event["kind"] == "dialog"
+                     for title in [event["text"].split("\n", 1)[0]] if title)
+
+
 def steam_launches(proc: Path = launch_check.PROC) -> list[str]:
     """The app IDs of the games Steam's reapers run now."""
     found = set()

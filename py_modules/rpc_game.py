@@ -103,7 +103,10 @@ class GameRpc:
     async def get_game_window(self, app_id: str, programs: list):
         # Polled for a short while after a game with trainers starts — not logged.
         try:
-            return {"success": True, **await asyncio.to_thread(game_window.windows, app_id, programs)}
+            def look() -> dict:
+                boxes = trainer_events.box_titles(app_id) if app_id.isdigit() else frozenset()
+                return game_window.windows(app_id, programs, boxes=boxes)
+            return {"success": True, **await asyncio.to_thread(look)}
         except ValueError as error:
             return {"success": False, "error": str(error)}
 
