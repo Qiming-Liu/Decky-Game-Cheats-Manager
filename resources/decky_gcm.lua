@@ -462,6 +462,24 @@ local function logWindows()
   end
 end
 
+-- Some tables switch Cheat Engine to a compact view on load (they hide the
+-- scan panel), and its main window then shrinks to a narrow strip, e.g.
+-- 174x674. Gamescope scales a window to the screen's height, so the table's
+-- descriptions stay cut off. A main window taller than wide is widened to the
+-- screen's shape (the compact view stays) and centered.
+local function fitMainWindow()
+  local form = getMainForm()
+  if not form or not form.Visible or form.Width >= form.Height then return end
+  local screenWidth, screenHeight = getScreenWidth(), getScreenHeight()
+  if not screenWidth or not screenHeight or screenHeight <= 0 then return end
+  local width = math.min(screenWidth, math.floor(form.Height * screenWidth / screenHeight))
+  if width <= form.Width then return end
+  log(string.format("main window %dx%d widened to %d for the %dx%d screen",
+    form.Width, form.Height, width, screenWidth, screenHeight))
+  form.Width = width
+  form.Left = math.max(0, math.floor((screenWidth - width) / 2))
+end
+
 -- Errors a table's own Lua raised. Cheat Engine prints them in its Lua
 -- engine window, which the game hides; often they come from a table's script
 -- after its entry already switched on (onMemRecPostExecute, a timer), so the
@@ -613,6 +631,7 @@ local function tick()
   readCommands(runtime)
   pcall(checkActivating, getAddressList())
   pcall(logWindows)
+  pcall(fitMainWindow)
   pcall(readScriptErrors)
   processTick = processTick - 1
   if processTick <= 0 then
