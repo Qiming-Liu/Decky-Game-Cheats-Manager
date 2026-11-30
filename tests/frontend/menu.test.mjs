@@ -53,3 +53,24 @@ test("missing Steam menu leaves plugin initialization available", () => {
   const install = loadMenu({ findModuleByExport() { throw new Error("Steam changed"); } });
   assert.doesNotThrow(() => install()());
 });
+
+test("the menu class is found in Decky's module scopes on ES-module Steam clients", () => {
+  class Other { render() {} }
+  class Menu { render() { return { props: { children: [] } }; } GetTargetApps() {} BuildManageSubmenu() {} }
+  const original = Menu.prototype.render;
+  let patched = 0;
+  const install = loadMenu({
+    findModuleByExport: () => undefined,
+    moduleScopes: new Map([["library.js", { a: Other, b: 1 }], ["chunk.js", { c: null, d: Menu }]]),
+    afterPatch(target, key) {
+      patched++;
+      assert.equal(target, Menu.prototype);
+      return { unpatch() { patched--; } };
+    },
+  });
+  const cleanup = install();
+  assert.equal(patched, 1);
+  cleanup();
+  assert.equal(patched, 0);
+  assert.equal(Menu.prototype.render, original);
+});

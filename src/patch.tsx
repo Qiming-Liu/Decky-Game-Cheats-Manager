@@ -13,6 +13,7 @@ import {
   Navigation,
   type Patch,
 } from "@decky/ui";
+import * as DeckyUI from "@decky/ui";
 import type { FC } from "react";
 
 import { logFrontend } from "./utils/backend";
@@ -99,6 +100,40 @@ const patchMenuItems = (menuItems: any, appid: number) => {
   spliceMenuItem(items, updatedAppid);
 };
 
+const isLibraryContextMenu = (value: any) => {
+  const proto = typeof value === "function" ? value.prototype : undefined;
+  return typeof proto?.render === "function"
+    && typeof proto.GetTargetApps === "function"
+    && typeof proto.BuildManageSubmenu === "function";
+};
+
+/** Webpack Steam clients export the menu factory from a module that names its class. */
+const findWebpackMenu = () => {
+  const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
+  const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
+  const menu = factory && fakeRenderComponent(factory as FC)?.type;
+  return menu?.prototype?.render ? menu : undefined;
+};
+
+/**
+ * Newer Steam clients load ES modules; Decky 4 lists their top-level variables in
+ * `moduleScopes`. The menu class is no longer exported or named there, so it is
+ * recognized by its own methods.
+ */
+const findScopedMenu = () => {
+  const scopes: Map<string, Record<string, unknown>> | undefined = (DeckyUI as any).moduleScopes;
+  if (typeof scopes?.values !== "function") return undefined;
+  for (const scope of Array.from(scopes.values())) {
+    if (!scope || typeof scope !== "object") continue;
+    for (const value of Object.values(scope)) {
+      if (isLibraryContextMenu(value)) return value as any;
+    }
+  }
+  return undefined;
+};
+
+const findLibraryContextMenu = () => findWebpackMenu() ?? findScopedMenu();
+
 /** Install lazily: a Steam menu change must not prevent the sidebar loading. */
 export default function installGameMenu(): () => void {
   const patches: Patch[] = [];
@@ -112,10 +147,8 @@ export default function installGameMenu(): () => void {
     patchMenuItems(items, appid);
   };
   try {
-    const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
-    const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
-    const LibraryContextMenu = factory && fakeRenderComponent(factory as FC)?.type;
-    if (!LibraryContextMenu?.prototype?.render) {
+    const LibraryContextMenu = findLibraryContextMenu();
+    if (!LibraryContextMenu) {
       logFrontend("warning", "Library context menu not found; the game menu entry is unavailable");
       return cleanup;
     }
