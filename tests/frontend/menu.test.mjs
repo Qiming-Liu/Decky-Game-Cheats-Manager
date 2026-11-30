@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-function loadMenu(ui) {
+function loadMenu(ui, logs = []) {
   const source = readFileSync(new URL("../../src/patch.tsx", import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -15,7 +15,7 @@ function loadMenu(ui) {
     require(name) {
       if (name === "@decky/ui") return ui;
       if (name === "react/jsx-runtime") return { jsx: () => ({}) };
-      return { menuItemLabel: () => "GCM", gamePageRoute: (id) => `/gcm/${id}`, logFrontend: () => {} };
+      return { menuItemLabel: () => "GCM", gamePageRoute: (id) => `/gcm/${id}`, logFrontend: (level, message) => logs.push([level, message]) };
     },
   });
   return module.exports.default;
@@ -54,23 +54,55 @@ test("missing Steam menu leaves plugin initialization available", () => {
   assert.doesNotThrow(() => install()());
 });
 
-test("the menu class is found in Decky's module scopes on ES-module Steam clients", () => {
-  class Other { render() {} }
-  class Menu { render() { return { props: { children: [] } }; } GetTargetApps() {} BuildManageSubmenu() {} }
-  const original = Menu.prototype.render;
-  let patched = 0;
+class ScopedMenu { render() {} GetTargetApps() {} BuildManageSubmenu() {} }
+
+/** Installs the menu patch and returns the prototypes that got a render patch. */
+function installWith(ui) {
+  const patched = [];
+  const logs = [];
   const install = loadMenu({
     findModuleByExport: () => undefined,
-    moduleScopes: new Map([["library.js", { a: Other, b: 1 }], ["chunk.js", { c: null, d: Menu }]]),
     afterPatch(target, key) {
-      patched++;
-      assert.equal(target, Menu.prototype);
-      return { unpatch() { patched--; } };
+      patched.push(target);
+      return { unpatch() { patched.splice(patched.indexOf(target), 1); } };
     },
+    ...ui,
+  }, logs);
+  return { cleanup: install(), patched, logs };
+}
+
+test("ES-module Steam clients: the menu class is found in Decky's module scopes", () => {
+  class Other { render() {} }
+  const unreadable = { get broken() { throw new ReferenceError("not initialized"); } };
+  const { cleanup, patched } = installWith({
+    moduleScopes: new Map([["library.js", { a: Other, b: 1 }], ["bad.js", unreadable], ["chunk.js", { c: null, d: ScopedMenu }]]),
   });
-  const cleanup = install();
-  assert.equal(patched, 1);
+  assert.deepEqual(patched, [ScopedMenu.prototype]);
   cleanup();
-  assert.equal(patched, 0);
-  assert.equal(Menu.prototype.render, original);
+  assert.deepEqual(patched, []);
+});
+
+test("a failing webpack lookup falls back to the module scopes", () => {
+  const { patched } = installWith({
+    findModuleByExport() { throw new Error("Steam changed"); },
+    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
+  });
+  assert.deepEqual(patched, [ScopedMenu.prototype]);
+});
+
+test("the webpack menu is used when both lookups find one", () => {
+  class WebpackMenu { render() {} }
+  const { patched } = installWith({
+    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
+    fakeRenderComponent: () => ({ type: WebpackMenu }),
+    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
+  });
+  assert.deepEqual(patched, [WebpackMenu.prototype]);
+});
+
+test("a subclass of the menu is not taken for the menu", () => {
+  class Derived extends ScopedMenu {}
+  const { patched, logs } = installWith({ moduleScopes: new Map([["chunk.js", { d: Derived }]]) });
+  assert.deepEqual(patched, []);
+  assert.deepEqual(logs, [["warning", "Library context menu not found; the game menu entry is unavailable"]]);
 });

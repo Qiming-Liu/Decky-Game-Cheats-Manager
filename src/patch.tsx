@@ -10,15 +10,20 @@ import {
   findInTree,
   findModuleByExport,
   MenuItem,
+  moduleScopes,
   Navigation,
   type Patch,
 } from "@decky/ui";
-import * as DeckyUI from "@decky/ui";
 import type { FC } from "react";
 
 import { logFrontend } from "./utils/backend";
 import { menuItemLabel } from "./utils/i18n";
 import { gamePageRoute } from "./utils/routes";
+
+declare module "@decky/ui" {
+  /** Decky 4 only: each ES module's top-level variables, keyed by file. */
+  export const moduleScopes: Map<string, Record<string, unknown>> | undefined;
+}
 
 const MENU_ITEM_KEY = "game-cheats-manager";
 const APP_PROPERTIES_ITEM = "AppProperties";
@@ -100,33 +105,46 @@ const patchMenuItems = (menuItems: any, appid: number) => {
   spliceMenuItem(items, updatedAppid);
 };
 
-const isLibraryContextMenu = (value: any) => {
+const MENU_METHODS = ["render", "GetTargetApps", "BuildManageSubmenu"];
+const hasOwn = (target: object, key: string) => Object.prototype.hasOwnProperty.call(target, key);
+
+/** The menu class declares these methods itself; a subclass would only inherit them. */
+const isLibraryContextMenu = (value: unknown) => {
   const proto = typeof value === "function" ? value.prototype : undefined;
-  return typeof proto?.render === "function"
-    && typeof proto.GetTargetApps === "function"
-    && typeof proto.BuildManageSubmenu === "function";
+  return !!proto && MENU_METHODS.every((key) => hasOwn(proto, key) && typeof proto[key] === "function");
 };
 
 /** Webpack Steam clients export the menu factory from a module that names its class. */
 const findWebpackMenu = () => {
-  const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
-  const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
-  const menu = factory && fakeRenderComponent(factory as FC)?.type;
-  return menu?.prototype?.render ? menu : undefined;
+  try {
+    const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
+    const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
+    const menu = factory && fakeRenderComponent(factory as FC)?.type;
+    return menu?.prototype?.render ? menu : undefined;
+  } catch {
+    // An ES-module client has no such module; its menu is looked up next.
+    return undefined;
+  }
 };
 
 /**
  * Newer Steam clients load ES modules; Decky 4 lists their top-level variables in
  * `moduleScopes`. The menu class is no longer exported or named there, so it is
- * recognized by its own methods.
+ * recognized by its own methods. A variable that cannot be read is skipped.
  */
 const findScopedMenu = () => {
-  const scopes: Map<string, Record<string, unknown>> | undefined = (DeckyUI as any).moduleScopes;
-  if (typeof scopes?.values !== "function") return undefined;
-  for (const scope of Array.from(scopes.values())) {
+  if (typeof moduleScopes?.values !== "function") return undefined;
+  for (const scope of Array.from(moduleScopes.values())) {
     if (!scope || typeof scope !== "object") continue;
-    for (const value of Object.values(scope)) {
-      if (isLibraryContextMenu(value)) return value as any;
+    let names: string[];
+    try { names = Object.keys(scope); } catch { continue; }
+    for (const name of names) {
+      try {
+        const value = scope[name];
+        if (isLibraryContextMenu(value)) return value as any;
+      } catch {
+        // Unreadable, e.g. not initialized yet.
+      }
     }
   }
   return undefined;
