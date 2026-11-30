@@ -35,9 +35,10 @@ ATTACH_STABLE = 2
 # clued process still replaces it if it shows up later.
 ATTACH_CLUE_SECONDS = 600
 CLUE_ALONE = 60
-# A running bridge rewrites its state every second (it carries the time). An
-# older state was left by an earlier game session that ended without the
-# panel cleaning up, and its process ID means nothing now.
+# A running bridge rewrites its state when it changes and at least every five
+# seconds (it carries the time). An older state was left by an earlier game
+# session that ended without the panel cleaning up, and its process ID means
+# nothing now.
 STATE_FRESH = 10
 _lock = threading.Lock()
 _last_sent = 0

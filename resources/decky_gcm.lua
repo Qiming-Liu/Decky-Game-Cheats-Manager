@@ -322,7 +322,6 @@ local function snapshot(fileName)
     attached = attachedName(pid),
     pid = pid,
     last_n = lastCommand,
-    ts = os.time(),
     entries = entries,
     processes = processes,
     script_error = scriptError,
@@ -423,10 +422,36 @@ local function outcome(command)
   return text
 end
 
+-- The plugin only appends to the command file, so each tick reads what was
+-- added since the last one, up to the last complete line. The plugin empties
+-- the file when a panel session starts: a file shorter than what was read, or
+-- one whose first line changed, is read again from the start (commands
+-- already run are skipped by their number).
+local commandOffset = 0
+local commandHead = nil
+
+local function newCommands(runtime)
+  local file = io.open(runtime .. "\\commands.jsonl", "rb")
+  if not file then return nil end
+  local head = file:read("*l")
+  local size = file:seek("end")
+  if size < commandOffset or head ~= commandHead then
+    commandOffset = 0
+    commandHead = head
+  end
+  if size == commandOffset then file:close(); return nil end
+  file:seek("set", commandOffset)
+  local text = file:read("*a") or ""
+  file:close()
+  local complete = text:match("^.*\n") or ""
+  commandOffset = commandOffset + #complete
+  return complete
+end
+
 local function readCommands(runtime)
-  local file = io.open(runtime .. "\\commands.jsonl", "r")
-  if not file then return end
-  for line in file:lines() do
+  local text = newCommands(runtime)
+  if not text then return end
+  for line in text:gmatch("[^\r\n]+") do
     local command = decode(line)
     if command and type(command.n) == "number" and command.n > lastCommand then
       lastCommand = command.n
@@ -439,7 +464,6 @@ local function readCommands(runtime)
         ok and (okOutcome and result or "done") or ("error: " .. tostring(err)), milliseconds(started)))
     end
   end
-  file:close()
 end
 
 -- Cheat Engine's open windows (its main window, a table's question, a
@@ -564,17 +588,30 @@ local function readScriptErrors()
   end
 end
 
+-- The state is written when it changes, and every STATE_HEARTBEAT_SECONDS
+-- even when it does not: the plugin takes the file's age as a sign the
+-- bridge still runs (ct_bridge.STATE_FRESH). Writing it on every tick only
+-- because its time changed rewrote the whole table once a second.
+local STATE_HEARTBEAT_SECONDS = 5
+local lastStateWrite = 0
+
 local function writeState(runtime, fileName)
-  local text = encode(snapshot(fileName))
-  if text == lastState then return end
+  local state = snapshot(fileName)
+  local body = encode(state)
+  local now = os.time()
+  if body == lastState and now - lastStateWrite < STATE_HEARTBEAT_SECONDS then return end
+  state.ts = now
   local target = runtime .. "\\state.json"
   local temporary = target .. ".tmp"
   local file = io.open(temporary, "w")
   if not file then return end
-  file:write(text)
+  file:write(encode(state))
   file:close()
   os.remove(target)
-  if os.rename(temporary, target) then lastState = text end
+  if os.rename(temporary, target) then
+    lastState = body
+    lastStateWrite = now
+  end
 end
 
 -- Under Proton the 64-bit Cheat Engine lists no modules of a 32-bit game, so
