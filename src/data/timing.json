@@ -7,6 +7,8 @@
   "trainer_status_poll_ms": 2000,
   "game_environment_poll_ms": 10000,
   "table_state_poll_ms": 1000,
+  "table_state_fast_poll_ms": 200,
+  "table_state_fast_poll_for_ms": 2000,
   "table_no_reply_after_seconds": 20,
   "storage_poll_ms": 3000,
   "log_poll_ms": 3000,

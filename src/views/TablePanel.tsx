@@ -19,6 +19,9 @@ import { ChevronDownIcon, ChevronRightIcon, LinkIcon } from "./icons";
 
 const NO_REPLY_AFTER = timing.table_no_reply_after_seconds;
 const POLL = timing.table_state_poll_ms;
+// After a command the state is read more often until Cheat Engine reports it.
+const FAST_POLL = timing.table_state_fast_poll_ms;
+const FAST_POLL_FOR = timing.table_state_fast_poll_for_ms;
 
 /** The Quick Access panel while a game runs with a table. */
 /** `collectorAtRisk`: the game runs on Wine Mono, so entries that use Cheat Engine's .NET data collector may fail. */
@@ -76,14 +79,24 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     return () => { void tableSession("stop", table, appId).catch(() => {}); };
   }, [table, appId]);
 
+  // The newest command sent, and until when its reply is awaited at FAST_POLL.
+  const awaited = useRef({ n: 0, until: 0 });
+  const pollSoon = useRef(() => {});
   useEffect(() => {
     let disposed = false;
+    let timer = 0;
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void poll(); }, delay);
+    };
     const poll = async () => {
+      let reported = -1;
       try {
         const result = await getTableState(table);
         if (disposed) return;
         setNow(Date.now());
         if (result.success && result.state) {
+          reported = result.state.last_n;
           setState(result.state);
           setPending(previous => {
             const next = new Map([...previous].filter(([, n]) => n > result.state!.last_n));
@@ -91,11 +104,20 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
           });
         }
       } catch { /* The next poll tries again. */ }
+      if (disposed) return;
+      const { n, until } = awaited.current;
+      schedule(n > reported && Date.now() < until ? FAST_POLL : POLL);
     };
+    pollSoon.current = () => schedule(FAST_POLL);
     void poll();
-    const timer = window.setInterval(() => { void poll(); }, POLL);
-    return () => { disposed = true; window.clearInterval(timer); };
+    return () => { disposed = true; window.clearTimeout(timer); pollSoon.current = () => {}; };
   }, [table]);
+
+  function awaitReply(n: number | undefined) {
+    if (n === undefined) return;
+    awaited.current = { n: Math.max(awaited.current.n, n), until: Date.now() + FAST_POLL_FOR };
+    pollSoon.current();
+  }
 
   async function send(command: Record<string, unknown>, id?: number) {
     setMessage("");
@@ -103,6 +125,7 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
       const result = await sendTableCommand(table, command);
       if (!result.success) throw new Error(result.error);
       if (id !== undefined && result.n !== undefined) setPending(previous => new Map(previous).set(id, result.n!));
+      awaitReply(result.n);
     } catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
   }
   // Cheat Engine's own process list, read again when the dropdown opens: the
@@ -121,6 +144,7 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
       const name = processes.find(item => item.pid === pid)?.name || "";
       const result = await attachTable(table, pid, name, appId);
       if (!result.success) throw new Error(result.error);
+      awaitReply(result.n);
     } catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
   }
   const processLabel = (item: GameProcess) => [
