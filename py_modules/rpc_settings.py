@@ -37,9 +37,19 @@ class SettingsRpc:
             return {"success": False, "error": str(error)}
 
     async def get_launcher(self):
+        """Writes the launcher for the current settings, then says where it is.
+        For the game page, which is about to name it in launch options."""
         try:
             # The home directory lets the frontend write and read `~/` paths.
             return {"success": True, **await asyncio.to_thread(launcher.script), "home": decky.DECKY_USER_HOME}
+        except OSError as error:
+            return {"success": False, "error": str(error)}
+
+    async def get_launcher_paths(self):
+        """Where the launcher is, without writing it: for pollers that only
+        recognize the plugin's launch options."""
+        try:
+            return {"success": True, **await asyncio.to_thread(launcher.paths), "home": decky.DECKY_USER_HOME}
         except OSError as error:
             return {"success": False, "error": str(error)}
 

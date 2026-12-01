@@ -228,6 +228,16 @@ def _alias(library: Path) -> str:
         return ""
 
 
+def paths() -> dict:
+    """The script paths launch options may name, like script() but writing nothing.
+
+    For pollers that only recognize the plugin's own launch options. The
+    library's script is named even before it is written: launch options that
+    name it are the plugin's either way."""
+    library = Path(library_settings.directory()).resolve()
+    return {"path": str(library / NAME), "legacy": [str(Path(LEGACY_PATH))]}
+
+
 def script() -> dict:
     """Writes the scripts for the current settings where they differ.
 

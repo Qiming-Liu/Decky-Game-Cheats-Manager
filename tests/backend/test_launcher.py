@@ -46,6 +46,12 @@ class LauncherTest(unittest.TestCase):
         library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.root / "launch.bat" / "x")})
         self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
 
+    def test_pollers_get_the_paths_without_writing_anything(self):
+        self.assertEqual(launcher.paths(), {"path": str(self.library.resolve() / ".gcm.bat"),
+                                            "legacy": [str(self.root / "launch.bat")]})
+        self.assertFalse((self.root / "launch.bat").exists())
+        self.assertFalse(self.library.exists())
+
     def test_the_library_folder_is_read_without_waiting_for_a_migration(self):
         import threading
         self.assertEqual(library_settings.directory(), str(self.library))

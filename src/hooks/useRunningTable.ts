@@ -3,7 +3,7 @@ import { Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { isTable, launcherPrograms, trainerCommand } from "../domain/trainerCommand";
 import { readLaunchOptions } from "../domain/steam";
-import { getLauncher, getTrainerStatus } from "../utils/backend";
+import { getLauncherPaths, getTrainerStatus } from "../utils/backend";
 
 /** A running game that started trainers through the launcher, and the table among them, if any. */
 export interface RunningGame {
@@ -34,7 +34,7 @@ export function useRunningGame(): RunningGame | undefined {
       try {
         let programs: string[] = [];
         if (appId) {
-          const [options, launcher] = await Promise.all([readLaunchOptions(appId), getLauncher()]);
+          const [options, launcher] = await Promise.all([readLaunchOptions(appId), getLauncherPaths()]);
           if (disposed) return;
           programs = launcherPrograms(trainerCommand(options, launcher.home), launcher.path, ...launcher.legacy);
         }

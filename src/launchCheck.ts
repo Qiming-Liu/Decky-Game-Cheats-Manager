@@ -115,6 +115,8 @@ const REAPER_RETRY_MS = 2000;
 /** When a game whose launch options start trainers starts, asks the backend to record how they started. */
 async function report(appId: string, launched = false) {
   try {
+    // getLauncher, not getLauncherPaths: every game start also brings the
+    // script up to date (such as Steam's language for Cheat Engine).
     const [details, launcher] = await Promise.all([readLaunchDetails(appId), getLauncher()]);
     const programs = launcherPrograms(trainerCommand(details.options, launcher.home), launcher.path, ...launcher.legacy);
     if (!programs.length) {
