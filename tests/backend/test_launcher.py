@@ -46,6 +46,25 @@ class LauncherTest(unittest.TestCase):
         library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.root / "launch.bat" / "x")})
         self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
 
+    def test_the_library_folder_is_read_without_waiting_for_a_migration(self):
+        import threading
+        self.assertEqual(library_settings.directory(), str(self.library))
+        moved = self.root / "moved"
+        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(moved)})
+        holding, release = threading.Event(), threading.Event()
+        def migrate():
+            with library_settings.LOCK:
+                holding.set()
+                release.wait(5)
+        worker = threading.Thread(target=migrate)
+        worker.start()
+        try:
+            holding.wait(5)
+            self.assertEqual(library_settings.directory(), str(moved))
+        finally:
+            release.set()
+            worker.join()
+
     def test_relative_programs_start_from_the_script_folder(self):
         self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n', self.read())
 

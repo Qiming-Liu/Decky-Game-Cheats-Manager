@@ -236,7 +236,9 @@ def script() -> dict:
     recognized."""
     settings, language = plugin_settings.load(), steam_library.language()
     legacy = Path(LEGACY_PATH)
-    with _lock:
+    # The library lock first: a migration in progress finishes before the
+    # script goes into the library, so it lands in the new folder.
+    with library_settings.LOCK, _lock:
         _write(legacy, _render(settings, language))
         (legacy.parent / LEGACY_STARTER_NAME).unlink(missing_ok=True)
         try:
