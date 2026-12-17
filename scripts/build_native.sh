@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p bin
 "${CC:-x86_64-w64-mingw32-gcc}" -O2 -s -Wall -Wextra -Werror -static-libgcc \
-  -o bin/gcm-start.exe native/gcm_start.c -lshell32 -luser32
+  -o bin/gcm-start.exe native/gcm_start.c -lshell32 -luser32 -ladvapi32
 "${CC:-x86_64-w64-mingw32-gcc}" -O2 -s -Wall -Wextra -Werror -static-libgcc -shared   -o bin/gcm-pipewait.dll native/gcm_pipewait.c
 "${CC:-x86_64-w64-mingw32-gcc}" -O2 -s -Wall -Wextra -Werror -static-libgcc -shared \
   -o bin/gcm-ce-context.dll native/gcm_ce_context.c

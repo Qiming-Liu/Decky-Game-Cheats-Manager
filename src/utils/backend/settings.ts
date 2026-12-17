@@ -33,7 +33,16 @@ const getLauncherCall = callable<[], { success: boolean; error?: string } & Part
  * paths older launch options may still name, and the user's home directory.
  */
 export async function getLauncher(): Promise<Launcher> {
-  const result = await getLauncherCall();
+  return launcherResult(await getLauncherCall());
+}
+
+const getLauncherPathsCall = callable<[], { success: boolean; error?: string } & Partial<Launcher>>("get_launcher_paths");
+/** Like getLauncher, but writes nothing: for pollers that only recognize the plugin's launch options. */
+export async function getLauncherPaths(): Promise<Launcher> {
+  return launcherResult(await getLauncherPathsCall());
+}
+
+function launcherResult(result: { success: boolean; error?: string } & Partial<Launcher>): Launcher {
   if (!result.success || !result.path) throw new Error(result.error || "unknownError");
   return { path: result.path, legacy: result.legacy ?? [], home: result.home ?? "" };
 }

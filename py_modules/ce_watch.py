@@ -27,7 +27,7 @@ import ct_bridge
 import decky
 import game_window
 
-POLL = 2.0
+POLL = 3.0
 # The bridge rewrites its state at least once a second while it runs.
 FROZEN_AFTER = 10.0
 # Gone this many polls in a row: the game has ended.

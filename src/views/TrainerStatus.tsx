@@ -66,6 +66,9 @@ export default function TrainerStatus({ appId, hints = [] }: { appId: string; hi
   const [status, setStatus] = useState<Status>();
   useEffect(() => {
     let disposed = false;
+    let timer = 0;
+    // The next poll is scheduled only after an answer, so a slow backend
+    // (a library migration holding its lock) does not pile up requests.
     const poll = async () => {
       try {
         const result = await getTrainerStatus(appId);
@@ -74,10 +77,10 @@ export default function TrainerStatus({ appId, hints = [] }: { appId: string; hi
       } catch {
         // The backend did not answer; the next poll tries again.
       }
+      if (!disposed) timer = window.setTimeout(() => { void poll(); }, timing.trainer_status_poll_ms);
     };
     void poll();
-    const timer = window.setInterval(() => { void poll(); }, timing.trainer_status_poll_ms);
-    return () => { disposed = true; window.clearInterval(timer); };
+    return () => { disposed = true; window.clearTimeout(timer); };
   }, [appId]);
   const programs = status ? programStates(t, status) : [];
   const dialogs = status ? status.events.filter(event => event.kind === "dialog").reverse() : [];

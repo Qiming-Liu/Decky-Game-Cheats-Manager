@@ -1,6 +1,6 @@
 {
   "name": "decky-game-cheats-manager",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Decky Loader plugin bringing Game Cheats Manager's trainer search and download to Steam Deck.",
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://gitlab.com/alan-liu/Decky-Game-Cheats-Manager.git"
+    "url": "git+https://github.com/Qiming-Liu/Decky-Game-Cheats-Manager.git"
   },
   "keywords": [
     "decky",

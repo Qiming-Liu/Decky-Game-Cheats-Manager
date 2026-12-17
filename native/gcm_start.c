@@ -31,6 +31,9 @@
  * its window and a few seconds more. The game then starts once the trainer
  * already waits for it.
  *
+ * Before a trainer starts, FLiNG records of game processes left by trainers
+ * that wineserver closed are emptied (see clear_stale_trainer_records).
+ *
  * A second argument is passed on to the program: the table Cheat Engine opens.
  * With --ce on ARM64 Wine, its 64-bit executable starts suspended so the
  * compact-context adapter can load before Pascal initializes. --ce-i386 starts
@@ -394,6 +397,67 @@ static void lengthen_pipe_waits(HANDLE process, DWORD pid, const WCHAR *path)
     log_line(L"could not lengthen the pipe waits of pid %lu: error %lu", pid, error);
 }
 
+/* Whether the process `pid` recorded in `file` as `name` (may be empty) is gone,
+ * runs another program, or started after the record was written (a record dated
+ * in the future counts as stale too). */
+static BOOL record_is_stale(DWORD pid, const WCHAR *name, const WCHAR *file)
+{
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    if (!GetFileAttributesExW(file, GetFileExInfoStandard, &attributes)) return FALSE;
+    /* Written "later than now": the clock went back since, so the times say nothing. */
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    if (CompareFileTime(&attributes.ftLastWriteTime, &now) > 0) return TRUE;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+    FILETIME created, exited, kernel, user;
+    WCHAR image[MAX_PATH];
+    DWORD code, size = MAX_PATH;
+    BOOL stale = (GetExitCodeProcess(process, &code) && code != STILL_ACTIVE)
+                 || (name[0] && QueryFullProcessImageNameW(process, 0, image, &size)
+                     && lstrcmpiW(file_name(image), name) != 0)
+                 || (GetProcessTimes(process, &created, &exited, &kernel, &user)
+                     && CompareFileTime(&created, &attributes.ftLastWriteTime) > 0);
+    CloseHandle(process);
+    return stale;
+}
+
+/* A FLiNG trainer records the game process it attached to in
+ * %LOCALAPPDATA%\FLiNGTrainer\trainer-logs\<trainer>\info.ini ([Game] Pid) and
+ * empties the value when it exits. Closed by wineserver together with the game
+ * (or left behind by a crash) it never does. A new wineserver hands out the same
+ * process IDs again, so on the next start the game often has the recorded ID,
+ * and the trainer refuses to work: "Previous trainer instance did not exit
+ * properly or multiple instances of this trainer are running". A record whose
+ * process is gone, runs another program or started after the record was
+ * written belongs to no running trainer: empty it the way the trainer itself
+ * would have. */
+static void clear_stale_trainer_records(void)
+{
+    WCHAR base[MAX_PATH], pattern[MAX_PATH + 32], file[2 * MAX_PATH], value[32], name[MAX_PATH];
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    _snwprintf(pattern, MAX_PATH + 32, L"%ls\\FLiNGTrainer\\trainer-logs\\*", base);
+    pattern[MAX_PATH + 31] = 0;
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(pattern, &found);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || found.cFileName[0] == L'.') continue;
+        _snwprintf(file, 2 * MAX_PATH, L"%ls\\FLiNGTrainer\\trainer-logs\\%ls\\info.ini", base, found.cFileName);
+        file[2 * MAX_PATH - 1] = 0;
+        GetPrivateProfileStringW(L"Game", L"Pid", L"", value, 32, file);
+        DWORD pid = wcstoul(value, NULL, 10);
+        if (!pid) continue;
+        GetPrivateProfileStringW(L"Game", L"Process", L"", name, MAX_PATH, file);
+        if (!record_is_stale(pid, name, file)) continue;
+        BOOL cleared = WritePrivateProfileStringW(L"Game", L"Pid", L"", file);
+        log_line(L"%ls the stale game process %lu that %ls records", cleared ? L"cleared" : L"could not clear", pid,
+                 file);
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
+}
+
 static void start_watcher(DWORD pid, const WCHAR *path)
 {
     WCHAR self[MAX_PATH];
@@ -655,8 +719,14 @@ static int hold_game(HANDLE trainer, DWORD pid, const WCHAR *name)
  * A program that ends cleanly this soon handed its work to the programs it
  * started (Cheat Engine.exe starts the build for this CPU and exits): those
  * are followed in its place.
+ *
+ * A program that ends later may have started itself again: a FLiNG trainer
+ * stuck on an error does that when its game exits. That copy is not a system
+ * process and would keep the game running in Steam, so with `restart` only a
+ * child running the same program is taken, and it is made a system process
+ * like the first one.
  */
-static void follow_children(DWORD pid, const WCHAR *name)
+static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
 {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
@@ -665,15 +735,25 @@ static void follow_children(DWORD pid, const WCHAR *name)
     int followed = 0;
     for (BOOL more = Process32FirstW(snapshot, &entry); more && followed < 4; more = Process32NextW(snapshot, &entry)) {
         if (entry.th32ParentProcessID != pid || entry.th32ProcessID == GetCurrentProcessId()) continue;
-        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (restart && lstrcmpiW(entry.szExeFile, name) != 0) continue;
+        DWORD access = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | (restart ? PROCESS_SET_INFORMATION : 0);
+        HANDLE child = OpenProcess(access, FALSE, entry.th32ProcessID);
         if (!child) continue;
         WCHAR image[MAX_PATH];
         DWORD size = ARRAYSIZE(image);
         if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT && !wine_program(child)
             && QueryFullProcessImageNameW(child, 0, image, &size)) {
-            log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile, entry.th32ProcessID);
+            if (restart) {
+                LONG status = make_system(child);
+                log_line(L"%ls (pid %lu) started itself again as pid %lu (system process: %ls)", name, pid,
+                         entry.th32ProcessID, status == 0 ? L"yes" : L"failed");
+            } else {
+                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile,
+                         entry.th32ProcessID);
+            }
             event(L"handoff", pid, name, L"%lu %ls", entry.th32ProcessID, entry.szExeFile);
-            start_watcher(entry.th32ProcessID, image);
+            /* A copy is not watched: the watcher would hold the next game for it again. */
+            if (!restart) start_watcher(entry.th32ProcessID, image);
             followed++;
         }
         CloseHandle(child);
@@ -681,10 +761,43 @@ static void follow_children(DWORD pid, const WCHAR *name)
     CloseHandle(snapshot);
 }
 
+/* Milliseconds of wall-clock time. Wine's tick count and performance counter
+ * can run fast where the TSC is mis-timed (a VM read 30 s as 32.8 s), while
+ * waits end on time, so the seconds come from the system clock. */
+static ULONGLONG now_ms(void)
+{
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    return (((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime) / 10000;
+}
+
+/* Milliseconds since `start`; 0 if the clock was set back. */
+static ULONGLONG since(ULONGLONG start)
+{
+    ULONGLONG now = now_ms();
+    return now > start ? now - start : 0;
+}
+
+/* Set by the window event hook when one of the program's windows is shown. */
+static BOOL window_shown;
+
+static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD kind, HWND window, LONG object, LONG child, DWORD thread,
+                             DWORD time)
+{
+    (void)hook; (void)kind; (void)thread; (void)time;
+    /* Only top-level windows: a dialog's controls are shown with it. */
+    if (object == OBJID_WINDOW && child == CHILDID_SELF && GetAncestor(window, GA_PARENT) == GetDesktopWindow())
+        window_shown = TRUE;
+}
+
 /*
  * Follows a started program until it exits: whether it opens a window within
  * WATCH_SECONDS, each message box it shows, and its exit code. It is a Wine
  * system process, so wineserver ends it with the game.
+ *
+ * Wine tells it when one of the program's windows is shown (an out-of-context
+ * window event hook), so it sleeps until the program shows a window or exits.
+ * Where the hook cannot be set, it looks once a second instead.
  */
 static int watch(const WCHAR *pid_text, const WCHAR *path)
 {
@@ -706,16 +819,38 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     ZeroMemory(&dialogs, sizeof(dialogs));
     dialogs.pid = pid;
     dialogs.name = name;
-    BOOL shown = FALSE;
-    for (int second = held + 1;; second++) {
-        if (WaitForSingleObject(process, 1000) == WAIT_OBJECT_0) {
+    BOOL shown = FALSE, reported = FALSE;
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, on_show, pid, 0,
+                                         WINEVENT_OUTOFCONTEXT);
+    if (!hook) log_line(L"follows %ls (pid %lu) once a second: no window events (error %lu)", name, pid,
+                        GetLastError());
+    ULONGLONG started = now_ms();
+    for (;;) {
+        DWORD timeout = 1000;
+        if (hook) {
+            ULONGLONG elapsed = since(started) + held * 1000ULL;
+            timeout = !shown && !reported && elapsed < WATCH_SECONDS * 1000ULL
+                ? (DWORD)(WATCH_SECONDS * 1000ULL - elapsed) : INFINITE;
+        }
+        DWORD woke = MsgWaitForMultipleObjects(1, &process, FALSE, timeout, QS_ALLINPUT);
+        int second = held + (int)((since(started) + 999) / 1000);
+        if (woke == WAIT_OBJECT_0) {
             DWORD code = 0;
             GetExitCodeProcess(process, &code);
             log_line(L"%ls (pid %lu) exited after %d s with code 0x%08lx", name, pid, second, code);
             event(L"exit", pid, name, L"0x%08lx %d", code, second);
-            if (code == 0 && second - held <= HAND_OFF_SECONDS) follow_children(pid, name);
+            follow_children(pid, name, !(code == 0 && second - held <= HAND_OFF_SECONDS));
             break;
         }
+        if (woke == WAIT_OBJECT_0 + 1) {
+            /* Window events arrive as sent messages, handled while the queue is read. */
+            MSG message;
+            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            if (!window_shown) continue;
+        } else if (woke == WAIT_FAILED) {
+            Sleep(1000);
+        }
+        window_shown = FALSE;
         if (!shown) {
             ZeroMemory(&found, sizeof(found));
             found.pid = pid;
@@ -727,7 +862,8 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
                          found.rect.bottom - found.rect.top, found.rect.left, found.rect.top, found.visible,
                          found.hidden);
                 event(L"window", pid, name, L"%d %ls", second, found.title);
-            } else if (second == WATCH_SECONDS) {
+            } else if (!reported && second >= WATCH_SECONDS) {
+                reported = TRUE;
                 log_line(L"%ls (pid %lu) still runs after %d s without a visible window (%d hidden)", name, pid,
                          WATCH_SECONDS, found.hidden);
                 event(L"nowindow", pid, name, L"%d", WATCH_SECONDS);
@@ -735,8 +871,28 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
         }
         if (shown) EnumWindows(find_dialog, (LPARAM)&dialogs);
     }
+    if (hook) UnhookWinEvent(hook);
     CloseHandle(process);
     return 0;
+}
+
+/* A WPF trainer window drawn through Direct3D (DXVK in Proton) can stay black
+ * under gamescope: taps reach it, but nothing on screen changes, so it seems to
+ * ignore them. Drawn in software it updates. WPF reads this per-user setting
+ * when it starts; a value the prefix already has is kept. Set here rather than
+ * by the launcher script: one more program in the script delays the trainer
+ * enough that a game it must precede starts first. */
+static void prefer_software_wpf(void)
+{
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Avalon.Graphics", 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) return;
+    if (RegQueryValueExW(key, L"DisableHWAcceleration", NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND) {
+        DWORD on = 1;
+        LONG result = RegSetValueExW(key, L"DisableHWAcceleration", 0, REG_DWORD, (const BYTE *)&on, sizeof(on));
+        log_line(L"%ls WPF software drawing for this prefix", result == ERROR_SUCCESS ? L"chose" : L"could not choose");
+    }
+    RegCloseKey(key);
 }
 
 int main(void)
@@ -806,6 +962,11 @@ int main(void)
     WCHAR *slash = folder + length;
     while (slash > folder && *slash != L'\\' && *slash != L'/') slash--;
     if (slash > folder) *slash = 0;
+
+    if (!ce) {
+        clear_stale_trainer_records();
+        prefer_software_wpf();
+    }
 
     STARTUPINFOW startup;
     ZeroMemory(&startup, sizeof(startup));

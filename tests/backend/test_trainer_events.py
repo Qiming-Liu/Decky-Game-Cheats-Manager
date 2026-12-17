@@ -28,6 +28,13 @@ class TrainerEventsTest(unittest.TestCase):
         self.assertEqual(events, [{"time": 1000, "pid": 292, "kind": "dialog", "program": "训练器.exe",
                                    "text": "错误提示\n没有找到地址\t0x0\nZ:\\t\\a.exe"}])
 
+    def test_the_sessions_message_box_titles_are_known(self):
+        self.write("100\t40\tdialog\told.exe\tOld\\ntext", "1000\t50\tdialog\tTrainer.exe\tError Message\\nAddress not found",
+                   "1001\t50\tdialog\tTrainer.exe\t", "1002\t50\texit\tTrainer.exe\t0x0 5")
+        self.assertEqual(trainer_events.box_titles("413150", [self.file]), frozenset())
+        trainer_events.begin("413150", ["/t/Trainer.exe"], now=1000 + trainer_events.SESSION_MARGIN)
+        self.assertEqual(trainer_events.box_titles("413150", [self.file]), frozenset({"Error Message"}))
+
     def test_only_the_running_games_session_is_shown(self):
         self.write("100\t40\tstarted\told.exe\t", "1000\t50\tstarted\tTrainer.exe\t", "1031\t50\tnowindow\tTrainer.exe\t30")
         trainer_events.begin("413150", ["/t/Trainer.exe"], now=1000 + trainer_events.SESSION_MARGIN)

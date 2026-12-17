@@ -186,6 +186,19 @@ class DownloadManager:
                 content, library_layout.trainer_folder_name(trainer["trainer_name"], job["id"]), root,
                 commit=lambda prepared, target, library: commit(prepared, target, metadata, library), **game)
 
+    def _finish_cheat_engine(self, job):
+        """A fresh Cheat Engine replaces any earlier copy and gets the plugin's
+        autorun script right away."""
+        if not (Path(job["path"]) / CHEAT_ENGINE).is_file():
+            return
+        try:
+            final = str(cheat_engine.replace(job["path"]))
+            with self._lock:
+                job["path"] = final
+            cheat_engine.install_bridge(final)
+        except (OSError, ValueError) as error:
+            decky.logger.warning("Could not finish installing Cheat Engine: %s", error)
+
     async def _run(self, job, trainer, token):
         try:
             async with self._slots:
@@ -210,16 +223,9 @@ class DownloadManager:
                 self._cancel.pop(job["id"], None)
             if job["state"] == "done":
                 decky.logger.info('Download of trainer "%s" finished: %s', job["trainer_name"], job["path"])
-                # A fresh Cheat Engine replaces any earlier copy and gets the
-                # plugin's autorun script right away.
-                if (Path(job["path"]) / CHEAT_ENGINE).is_file():
-                    try:
-                        final = str(cheat_engine.replace(job["path"]))
-                        with self._lock:
-                            job["path"] = final
-                        cheat_engine.install_bridge(final)
-                    except (OSError, ValueError) as error:
-                        decky.logger.warning("Could not finish installing Cheat Engine: %s", error)
+                # Walks and moves library folders under the library lock, so it
+                # must not run on the event loop every plugin shares.
+                await asyncio.to_thread(self._finish_cheat_engine, job)
             elif job["state"] == "error":
                 decky.logger.warning('Download of trainer "%s" failed: %s', job["trainer_name"], job["error"])
 

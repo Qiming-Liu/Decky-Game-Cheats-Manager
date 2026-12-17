@@ -28,7 +28,8 @@ class CatalogRpc:
     _last_results = search_cache.RESULTS
 
     async def get_database_status(self):
-        return trainer_db.status()
+        # File reads, and the data-source import on the first call.
+        return await asyncio.to_thread(trainer_db.status)
 
     @user_action(lambda: "Refresh the trainer database")
     async def refresh_database(self):

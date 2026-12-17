@@ -2,8 +2,9 @@
 -- lets the plugin's Quick Access panel read and switch the open table's
 -- entries while a game runs.
 --
--- The launcher starts Cheat Engine with GCM_TABLE set to the table's path.
--- Next to that table, in `.gcm-runtime/`:
+-- The launcher starts Cheat Engine with GCM_TABLE set to the table's path and
+-- GCM_RUNTIME to the bridge folder, `.gcm-runtime/` in the trainer library
+-- (older launchers set no GCM_RUNTIME: then it is next to the table). In it:
 --   commands.jsonl  one command per line, appended by the plugin:
 --                   {"n":1,"id":1034,"active":true}  {"n":2,"id":1041,"value":"100"}
 --                   {"n":3,"all":false}  {"n":4,"attach":"game.exe"}
@@ -321,7 +322,6 @@ local function snapshot(fileName)
     attached = attachedName(pid),
     pid = pid,
     last_n = lastCommand,
-    ts = os.time(),
     entries = entries,
     processes = processes,
     script_error = scriptError,
@@ -422,10 +422,36 @@ local function outcome(command)
   return text
 end
 
-local function readCommands(folder)
-  local file = io.open(folder .. "\\" .. RUNTIME .. "\\commands.jsonl", "r")
-  if not file then return end
-  for line in file:lines() do
+-- The plugin only appends to the command file, so each tick reads what was
+-- added since the last one, up to the last complete line. The plugin empties
+-- the file when a panel session starts: a file shorter than what was read, or
+-- one whose first line changed, is read again from the start (commands
+-- already run are skipped by their number).
+local commandOffset = 0
+local commandHead = nil
+
+local function newCommands(runtime)
+  local file = io.open(runtime .. "\\commands.jsonl", "rb")
+  if not file then return nil end
+  local head = file:read("*l")
+  local size = file:seek("end")
+  if size < commandOffset or head ~= commandHead then
+    commandOffset = 0
+    commandHead = head
+  end
+  if size == commandOffset then file:close(); return nil end
+  file:seek("set", commandOffset)
+  local text = file:read("*a") or ""
+  file:close()
+  local complete = text:match("^.*\n") or ""
+  commandOffset = commandOffset + #complete
+  return complete
+end
+
+local function readCommands(runtime)
+  local text = newCommands(runtime)
+  if not text then return end
+  for line in text:gmatch("[^\r\n]+") do
     local command = decode(line)
     if command and type(command.n) == "number" and command.n > lastCommand then
       lastCommand = command.n
@@ -438,7 +464,6 @@ local function readCommands(folder)
         ok and (okOutcome and result or "done") or ("error: " .. tostring(err)), milliseconds(started)))
     end
   end
-  file:close()
 end
 
 -- Cheat Engine's open windows (its main window, a table's question, a
@@ -459,6 +484,24 @@ local function logWindows()
     lastWindows = text
     log("windows: " .. (text ~= "" and text or "none"))
   end
+end
+
+-- Some tables switch Cheat Engine to a compact view on load (they hide the
+-- scan panel), and its main window then shrinks to a narrow strip, e.g.
+-- 174x674. Gamescope scales a window to the screen's height, so the table's
+-- descriptions stay cut off. A main window taller than wide is widened to the
+-- screen's shape (the compact view stays) and centered.
+local function fitMainWindow()
+  local form = getMainForm()
+  if not form or not form.Visible or form.Width >= form.Height then return end
+  local screenWidth, screenHeight = getScreenWidth(), getScreenHeight()
+  if not screenWidth or not screenHeight or screenHeight <= 0 then return end
+  local width = math.min(screenWidth, math.floor(form.Height * screenWidth / screenHeight))
+  if width <= form.Width then return end
+  log(string.format("main window %dx%d widened to %d for the %dx%d screen",
+    form.Width, form.Height, width, screenWidth, screenHeight))
+  form.Width = width
+  form.Left = math.max(0, math.floor((screenWidth - width) / 2))
 end
 
 -- Errors a table's own Lua raised. Cheat Engine prints them in its Lua
@@ -545,17 +588,30 @@ local function readScriptErrors()
   end
 end
 
-local function writeState(folder, fileName)
-  local text = encode(snapshot(fileName))
-  if text == lastState then return end
-  local target = folder .. "\\" .. RUNTIME .. "\\state.json"
+-- The state is written when it changes, and every STATE_HEARTBEAT_SECONDS
+-- even when it does not: the plugin takes the file's age as a sign the
+-- bridge still runs (ct_bridge.STATE_FRESH). Writing it on every tick only
+-- because its time changed rewrote the whole table once a second.
+local STATE_HEARTBEAT_SECONDS = 5
+local lastStateWrite = 0
+
+local function writeState(runtime, fileName)
+  local state = snapshot(fileName)
+  local body = encode(state)
+  local now = os.time()
+  if body == lastState and now - lastStateWrite < STATE_HEARTBEAT_SECONDS then return end
+  state.ts = now
+  local target = runtime .. "\\state.json"
   local temporary = target .. ".tmp"
   local file = io.open(temporary, "w")
   if not file then return end
-  file:write(text)
+  file:write(encode(state))
   file:close()
   os.remove(target)
-  if os.rename(temporary, target) then lastState = text end
+  if os.rename(temporary, target) then
+    lastState = body
+    lastStateWrite = now
+  end
 end
 
 -- Under Proton the 64-bit Cheat Engine lists no modules of a 32-bit game, so
@@ -599,6 +655,8 @@ end
 local function tick()
   local folder, fileName = tableFolder()
   if not folder then return end
+  local runtime = os.getenv("GCM_RUNTIME")
+  if not runtime or runtime == "" then runtime = folder .. "\\" .. RUNTIME end
   if pendingAttach and getOpenedProcessID() == 0 then
     pcall(openProcess, pendingAttach)
   else
@@ -607,16 +665,17 @@ local function tick()
   local switchOk, switching = pcall(switchTo32Bit)
   if not switchOk then log("32-bit switch failed: " .. tostring(switching)) end
   if switchOk and switching then return end
-  readCommands(folder)
+  readCommands(runtime)
   pcall(checkActivating, getAddressList())
   pcall(logWindows)
+  pcall(fitMainWindow)
   pcall(readScriptErrors)
   processTick = processTick - 1
   if processTick <= 0 then
     processes = readProcesses()
     processTick = PROCESS_TICKS
   end
-  writeState(folder, fileName)
+  writeState(runtime, fileName)
 end
 
 -- Each tick runs on Cheat Engine's main thread, which also draws its windows:

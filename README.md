@@ -97,6 +97,20 @@ table's entries: find an entry, switch scripts on and off, change or freeze valu
 turn everything off at once. Comments and credits show as plain text, and group headings
 expand to the entries inside.
 
+## Release builds
+
+Release ZIPs differ from this repository in a few ways:
+
+- **GCM sign-in.** DeckyGCM uses the GCM server with the permission of GCM's author.
+  The trainer catalog and downloads come from that server, and the file that signs in
+  to it is private to GCM's author: it is added only when a release is built. Builds
+  from this repository work without it, but cannot reach the GCM server.
+- **Packed code.** In release ZIPs the Python and JavaScript are packed to protect that
+  sign-in. They do nothing beyond what the source here does.
+- **Native helpers.** The small Windows helpers in `bin/` are built from
+  [`native/`](native/) with `scripts/build_native.sh`. They start trainers inside the
+  game's Proton prefix and work around Wine issues on ARM.
+
 ## Special thanks
 
 Special thanks to [Game Cheats Manager (GCM)](https://github.com/dyang886/Game-Cheats-Manager)
