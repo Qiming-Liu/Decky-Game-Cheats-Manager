@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["trainer", "cheats"],
-    "description": "Search and download game trainers from Game Cheats Manager's catalog (FLiNG, XiaoXing, Cheat Tables, GCM), from the Quick Access menu or a game's library context menu.",
+    "description": "Searches and downloads game trainers, sideloads them with games, and manages launch options.",
     "image": "https://raw.githubusercontent.com/Qiming-Liu/Decky-Game-Cheats-Manager/main/docs/images/cover.png"
   }
 }
