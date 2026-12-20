@@ -2,28 +2,11 @@
  * Library context-menu patch that adds the "DeckyGCM" menu item and opens its route.
  */
 
-import {
-  afterPatch,
-  type Export,
-  fakeRenderComponent,
-  findInReactTree,
-  findInTree,
-  findModuleByExport,
-  MenuItem,
-  moduleScopes,
-  Navigation,
-  type Patch,
-} from "@decky/ui";
-import type { FC } from "react";
+import { afterPatch, findInReactTree, findInTree, findVar, MenuItem, Navigation, type Patch } from "@decky/ui";
 
 import { logFrontend } from "./utils/backend";
 import { menuItemLabel } from "./utils/i18n";
 import { gamePageRoute } from "./utils/routes";
-
-declare module "@decky/ui" {
-  /** Decky 4 only: each ES module's top-level variables, keyed by file. */
-  export const moduleScopes: Map<string, Record<string, unknown>> | undefined;
-}
 
 const MENU_ITEM_KEY = "game-cheats-manager";
 const APP_PROPERTIES_ITEM = "AppProperties";
@@ -105,52 +88,12 @@ const patchMenuItems = (menuItems: any, appid: number) => {
   spliceMenuItem(items, updatedAppid);
 };
 
-const MENU_METHODS = ["render", "GetTargetApps", "BuildManageSubmenu"];
-const hasOwn = (target: object, key: string) => Object.prototype.hasOwnProperty.call(target, key);
-
-/** The menu class declares these methods itself; a subclass would only inherit them. */
-const isLibraryContextMenu = (value: unknown) => {
-  const proto = typeof value === "function" ? value.prototype : undefined;
-  return !!proto && MENU_METHODS.every((key) => hasOwn(proto, key) && typeof proto[key] === "function");
-};
-
-/** Webpack Steam clients export the menu factory from a module that names its class. */
-const findWebpackMenu = () => {
-  try {
-    const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
-    const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
-    const menu = factory && fakeRenderComponent(factory as FC)?.type;
-    return menu?.prototype?.render ? menu : undefined;
-  } catch {
-    // An ES-module client has no such module; its menu is looked up next.
-    return undefined;
-  }
-};
-
-/**
- * Newer Steam clients load ES modules; Decky 4 lists their top-level variables in
- * `moduleScopes`. The menu class is no longer exported or named there, so it is
- * recognized by its own methods. A variable that cannot be read is skipped.
- */
-const findScopedMenu = () => {
-  if (typeof moduleScopes?.values !== "function") return undefined;
-  for (const scope of Array.from(moduleScopes.values())) {
-    if (!scope || typeof scope !== "object") continue;
-    let names: string[];
-    try { names = Object.keys(scope); } catch { continue; }
-    for (const name of names) {
-      try {
-        const value = scope[name];
-        if (isLibraryContextMenu(value)) return value as any;
-      } catch {
-        // Unreadable, e.g. not initialized yet.
-      }
-    }
-  }
-  return undefined;
-};
-
-const findLibraryContextMenu = () => findWebpackMenu() ?? findScopedMenu();
+/** The game context menu is the class with these methods, wherever Steam keeps it. */
+const findLibraryContextMenu = () =>
+  findVar(
+    (variable) =>
+      variable?.prototype?.AddToNewCollection && variable.prototype.AddToFavorites && variable.prototype.BuildManageSubmenu,
+  );
 
 /** Install lazily: a Steam menu change must not prevent the sidebar loading. */
 export default function installGameMenu(): () => void {
@@ -158,44 +101,59 @@ export default function installGameMenu(): () => void {
   const prototypes = new WeakSet<object>();
   const components = new WeakSet<object>();
   let currentAppId = 0;
-  const cleanup = () => { for (const patch of patches.splice(0).reverse()) patch.unpatch(); };
+  const cleanup = () => {
+    for (const patch of patches.splice(0).reverse()) {
+      try {
+        patch.unpatch();
+      } catch (error) {
+        logFrontend("warning", "Failed to remove a library context menu patch", error);
+      }
+    }
+  };
+  // A failing handler only skips this menu; Steam still gets its own result.
+  const hook = (target: any, key: string, handler: (args: any[], result: any) => void) => {
+    patches.push(afterPatch(target, key, (args: any[], result: any) => {
+      try {
+        handler(args, result);
+      } catch (error) {
+        logFrontend("warning", "Skipping an incompatible library context menu", error);
+      }
+      return result;
+    }));
+  };
   const update = (items: any, appid: number) => {
-    if (!isOpeningAppContextMenu(items)) return;
+    if (!appid || !isOpeningAppContextMenu(items)) return;
     handleItemDupes(items);
     patchMenuItems(items, appid);
   };
   try {
     const LibraryContextMenu = findLibraryContextMenu();
-    if (!LibraryContextMenu) {
+    if (typeof LibraryContextMenu?.prototype?.render !== "function") {
       logFrontend("warning", "Library context menu not found; the game menu entry is unavailable");
       return cleanup;
     }
-    patches.push(afterPatch(LibraryContextMenu.prototype, "render", (_: any, component: any) => {
+    hook(LibraryContextMenu.prototype, "render", (_, component) => {
       const overviewId = component?._owner?.pendingProps?.overview?.appid;
       const found = findInTree(component?.props?.children, (x) => x?.app?.appid, { walkable: ["props", "children"] });
       const appid = overviewId ?? found?.app?.appid;
-      if (!appid) return component;
+      if (!appid) return;
       currentAppId = appid;
       if (!components.has(component) && typeof component.type === "function") {
         components.add(component);
-        patches.push(afterPatch(component, "type", (_: any, ret: any) => {
+        hook(component, "type", (_, ret) => {
           const proto = ret?.type?.prototype;
-          if (!proto?.render || prototypes.has(proto)) return ret;
+          if (typeof proto?.render !== "function" || prototypes.has(proto)) return;
           prototypes.add(proto);
-          patches.push(afterPatch(proto, "render", (_: any, rendered: any) => {
-            update(rendered?.props?.children?.[0], currentAppId);
-            return rendered;
-          }));
-          if (proto.shouldComponentUpdate) patches.push(afterPatch(proto, "shouldComponentUpdate", ([next]: any, result: any) => {
-            if (result === true) update(next?.children, currentAppId);
-            return result;
-          }));
-          return ret;
-        }));
+          hook(proto, "render", (_, rendered) => update(rendered?.props?.children?.[0], currentAppId));
+          if (typeof proto.shouldComponentUpdate === "function") {
+            hook(proto, "shouldComponentUpdate", ([next], result) => {
+              if (result === true) update(next?.children, currentAppId);
+            });
+          }
+        });
       }
       update(component?.props?.children, appid);
-      return component;
-    }));
+    });
   } catch (error) {
     logFrontend("error", "Library context menu patch failed", error);
     cleanup();

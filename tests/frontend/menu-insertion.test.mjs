@@ -15,7 +15,12 @@ function menuHarness() {
     _owner: { pendingProps: { overview: { appid: 123 } } },
     props: { children: items }, type: () => ({ type: Inner }),
   };
-  class Library { render() { return component; } }
+  class Library {
+    render() { return component; }
+    AddToNewCollection() {}
+    AddToFavorites() {}
+    BuildManageSubmenu() {}
+  }
   function find(tree, predicate) {
     if (!tree || typeof tree !== "object") return undefined;
     if (predicate(tree)) return tree;
@@ -25,8 +30,7 @@ function menuHarness() {
     }
   }
   const ui = {
-    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
-    fakeRenderComponent: () => ({ type: Library }),
+    findVar: (filter) => [Library].find((variable) => filter(variable)),
     findInReactTree: find, findInTree: find,
     Navigation: { Navigate: (route) => { navigated = route; } },
     afterPatch(target, key, callback) {
