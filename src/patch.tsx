@@ -12,6 +12,10 @@ import { PluginIcon } from "./views/icons";
 
 const MENU_ITEM_KEY = "game-cheats-manager";
 const APP_PROPERTIES_ITEM = "AppProperties";
+// Game Glance redraws Steam's game menu from its items and gives each a key of its own, so
+// the entry's action carries this mark: the copy Game Glance drew is found as well.
+const MENU_ITEM_MARK = "__gcmMenuEntry";
+const isOwnItem = (item: any) => item?.key === MENU_ITEM_KEY || item?.props?.onSelected?.[MENU_ITEM_MARK] === true;
 
 const hasOnSelected = (item: any, marker: string) => {
   const onSelected = item?.onSelected ?? item?.props?.onSelected;
@@ -43,9 +47,9 @@ const spliceMenuItem = (children: any, appid: number) => {
     0,
     <MenuItem
       key={MENU_ITEM_KEY}
-      onSelected={() => {
+      onSelected={Object.assign(() => {
         Navigation.Navigate(gamePageRoute(appid));
-      }}
+      }, { [MENU_ITEM_MARK]: true })}
     >
       <GameGlanceMenuIcon><PluginIcon /></GameGlanceMenuIcon>
       {menuItemLabel()}
@@ -66,7 +70,7 @@ const handleItemDupes = (items: any) => {
   const menuItems = asMenuItems(items);
   if (!menuItems) return;
   for (let i = menuItems.length - 1; i >= 0; i--) {
-    if (menuItems[i]?.key === MENU_ITEM_KEY) menuItems.splice(i, 1);
+    if (isOwnItem(menuItems[i])) menuItems.splice(i, 1);
   }
 };
 
