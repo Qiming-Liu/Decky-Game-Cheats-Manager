@@ -50,6 +50,10 @@ frontend:
     - pnpm exec tsc --noEmit
     - node --test tests/frontend/*.test.mjs tests/tooling/*.test.mjs
     - pnpm run build
+  artifacts:
+    name: deckygcm-dist
+    paths: [dist/]
+    expire_in: 1 week
 
 backend:
   stage: check
