@@ -7,6 +7,8 @@ import { afterPatch, findInReactTree, findInTree, findVar, MenuItem, Navigation,
 import { logFrontend } from "./utils/backend";
 import { menuItemLabel } from "./utils/i18n";
 import { gamePageRoute } from "./utils/routes";
+import { GameGlanceMenuIcon } from "./views/GameGlanceMenuIcon";
+import { PluginIcon } from "./views/icons";
 
 const MENU_ITEM_KEY = "game-cheats-manager";
 const APP_PROPERTIES_ITEM = "AppProperties";
@@ -45,6 +47,7 @@ const spliceMenuItem = (children: any, appid: number) => {
         Navigation.Navigate(gamePageRoute(appid));
       }}
     >
+      <GameGlanceMenuIcon><PluginIcon /></GameGlanceMenuIcon>
       {menuItemLabel()}
     </MenuItem>,
   );
