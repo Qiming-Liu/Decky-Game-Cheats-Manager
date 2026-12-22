@@ -7,9 +7,10 @@
 # manual lockfile job refreshes pnpm-lock.yaml after a dependency change.
 #
 # Releases are not made here: they are built and packaged locally, then
-# uploaded to GitLab. The native job's artifact (the starter and compatibility
-# DLLs, built with MinGW-w64) may be used for a release; download it from the
-# pipeline of the commit being released.
+# uploaded to GitLab. Two artifacts may be used for that; download them from the
+# pipeline of the commit being released: the native job's (the starter and
+# compatibility DLLs, built with MinGW-w64) and the frontend job's release/,
+# the bundle as package_release.py ships it, for a machine without Node.
 
 workflow:
   rules:
@@ -50,9 +51,11 @@ frontend:
     - pnpm exec tsc --noEmit
     - node --test tests/frontend/*.test.mjs tests/tooling/*.test.mjs
     - pnpm run build
+    - mkdir release
+    - node scripts/obfuscate_release.mjs dist/index.js release/index.js
   artifacts:
     name: deckygcm-dist
-    paths: [dist/]
+    paths: [dist/, release/]
     expire_in: 1 week
 
 backend:
