@@ -7,6 +7,7 @@ so there is no need to scan every installed game up front).
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Optional, TypedDict
 
 import decky
@@ -48,6 +49,13 @@ def language() -> str:
         if isinstance(value, str):
             return value
     return ""
+
+
+def launch_option_files() -> list[Path]:
+    """Where Steam keeps launch options, for every account that signed in here."""
+    root = _steam_root()
+    return [file for name in ("localconfig.vdf", "shortcuts.vdf")
+            for file in Path(root, "userdata").glob(f"*/config/{name}")] if root else []
 
 
 def _library_folders() -> list[str]:

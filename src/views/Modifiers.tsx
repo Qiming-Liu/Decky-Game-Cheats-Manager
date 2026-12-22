@@ -181,9 +181,10 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   // cache and come back on the next download, and a linked file is only forgotten.
   function remove(trainer: LocalTrainer) {
     void action(async () => {
-      if (launch.isSelected(trainer)) await launch.unselect(trainer);
+      // Deleted first: a trainer that could not be deleted stays selected.
       await deleteTrainer({ appId, directory: library?.directory || "", entryId: trainer.id });
       invalidateLibrary();
+      if (launch.isSelected(trainer)) await launch.unselect(trainer);
     });
   }
 

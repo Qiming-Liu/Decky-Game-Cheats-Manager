@@ -15,6 +15,13 @@ export interface CustomOption {
   definitions: string[];
 }
 
+/**
+ * Which games list an option, not which games it is on for. A global option is
+ * added once and then listed on every game's page; a game option only on its own
+ * game's. Either way its switch belongs to one game: turning it on, editing it or
+ * deleting it changes the launch options of the game whose page is open and no
+ * other's. This is by design; global never means "on for every game".
+ */
 export type OptionGroup = "global" | "game";
 
 /** The options a game shows in a group: global ones, or its own. */

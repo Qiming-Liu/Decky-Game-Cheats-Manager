@@ -4,8 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 
-import decky
-import launcher
+import library_move
 import library_settings
 from library_layout import is_app_id
 import steam_library
@@ -43,18 +42,15 @@ class LibraryRpc:
             directory = await asyncio.to_thread(library_settings.directory)
             return {"success": False, "error": str(e), "directory": directory}
 
-    @user_action(lambda path: f"Change the trainer library folder to {path}")
-    async def set_library_directory(self, path: str):
-        try:
-            directory = await asyncio.to_thread(trainer_library.set_directory, path)
-        except (OSError, ValueError) as e:
-            return {"success": False, "error": str(e)}
-        try:
-            # Migration leaves the launcher's files behind (launcher.FILES).
-            await asyncio.to_thread(launcher.script)
-        except OSError as error:
-            decky.logger.warning("Could not write the launcher into the new library: %s", error)
-        return {"success": True, "directory": directory}
+    async def move_library(self):
+        """Brings back trainers kept in a folder an earlier version let the user choose."""
+        return await asyncio.to_thread(library_move.copy)
+
+    async def locate_trainers(self, paths: list, script_folder: str):
+        return await asyncio.to_thread(library_move.relocate, paths, script_folder)
+
+    async def finish_library_move(self):
+        return await asyncio.to_thread(library_move.finish)
 
     async def get_library_settings(self):
         directory, database = await asyncio.gather(

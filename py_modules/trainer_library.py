@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
 import library_games
@@ -15,25 +14,6 @@ from library_settings import LOCK, TRAINER_EXTENSIONS, directory
 from library_storage import METADATA, read_json
 
 WRONG_FILE = "Choose an .exe, .bat or .ct file."
-
-
-def set_directory(path: str) -> str:
-    if not path.strip():
-        raise ValueError("Choose an existing folder.")
-    target = Path(os.path.expanduser(path)).resolve(strict=True)
-    if not target.is_dir():
-        raise ValueError("Choose a folder, not a file.")
-    # Confirm that downloads can actually be installed here before saving.
-    with tempfile.TemporaryFile(dir=target):
-        pass
-    with LOCK:
-        source = Path(directory()).resolve()
-        if source == target:
-            return str(target)
-        if source.is_relative_to(target) or target.is_relative_to(source):
-            raise ValueError("library_nested")
-        library_transactions.migrate(source, target, lambda: library_settings.save_directory(str(target)))
-    return str(target)
 
 
 def cleanup_trash():

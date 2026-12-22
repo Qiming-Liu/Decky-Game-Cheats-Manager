@@ -796,8 +796,10 @@ static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD kind, HWND window, LONG o
  * system process, so wineserver ends it with the game.
  *
  * Wine tells it when one of the program's windows is shown (an out-of-context
- * window event hook), so it sleeps until the program shows a window or exits.
- * Where the hook cannot be set, it looks once a second instead.
+ * window event hook), so once a window is up it sleeps until another is shown or
+ * the program exits. Until then it also looks once a second: a window can be shown
+ * before the hook is set, or not be counted yet when its event arrives. Where the
+ * hook cannot be set, it looks once a second throughout.
  */
 static int watch(const WCHAR *pid_text, const WCHAR *path)
 {
@@ -826,12 +828,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
                         GetLastError());
     ULONGLONG started = now_ms();
     for (;;) {
-        DWORD timeout = 1000;
-        if (hook) {
-            ULONGLONG elapsed = since(started) + held * 1000ULL;
-            timeout = !shown && !reported && elapsed < WATCH_SECONDS * 1000ULL
-                ? (DWORD)(WATCH_SECONDS * 1000ULL - elapsed) : INFINITE;
-        }
+        DWORD timeout = hook && (shown || reported) ? INFINITE : 1000;
         DWORD woke = MsgWaitForMultipleObjects(1, &process, FALSE, timeout, QS_ALLINPUT);
         int second = held + (int)((since(started) + 999) / 1000);
         if (woke == WAIT_OBJECT_0) {

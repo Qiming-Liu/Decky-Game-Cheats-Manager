@@ -19,6 +19,7 @@ import ct_bridge  # noqa: E402
 import decky  # noqa: E402
 import launch_check  # noqa: E402
 import launcher  # noqa: E402
+import library_move  # noqa: E402
 import plugin_log  # noqa: E402
 import trainer_db  # noqa: E402
 import trainer_download  # noqa: E402
@@ -77,6 +78,7 @@ class Plugin(CatalogRpc, LibraryRpc, SettingsRpc, CheatEngineRpc, GameRpc, LogRp
         plugin_log.install_exception_hooks(decky.logger)
         plugin_log.log_loop_errors(asyncio.get_running_loop(), decky.logger)
         await asyncio.to_thread(trainer_db.initialize)
+        await asyncio.to_thread(library_move.copy)
         await asyncio.to_thread(trainer_library.cleanup_trash)
         await asyncio.to_thread(trainer_db.cleanup_staging, STARTED_AT)
         await asyncio.to_thread(trainer_download.cleanup_staging, STARTED_AT)

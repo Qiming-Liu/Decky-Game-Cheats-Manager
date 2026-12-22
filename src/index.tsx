@@ -1,6 +1,7 @@
 import { routerHook } from "@decky/api";
 import { definePlugin } from "@decky/ui";
 
+import bringLibraryBack from "./libraryMove";
 import installGameMenu from "./patch";
 import watchTrainerLaunches from "./launchCheck";
 import { flushPendingLog, logFrontend, logUncaughtErrors } from "./utils/backend";
@@ -38,6 +39,7 @@ export default definePlugin(() => {
   void flushPendingLog();
   const removeGameMenu = installGameMenu();
   const stopLaunchCheck = watchTrainerLaunches();
+  const stopLibraryMove = bringLibraryBack();
   void refreshUpdate();
 
   try {
@@ -60,6 +62,7 @@ export default definePlugin(() => {
       routerHook.removeRoute(ABOUT_ROUTE);
       removeGameMenu();
       stopLaunchCheck();
+      stopLibraryMove();
       stopErrorLog();
     },
   };

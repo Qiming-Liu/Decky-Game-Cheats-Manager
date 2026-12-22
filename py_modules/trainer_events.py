@@ -123,20 +123,6 @@ def box_titles(app_id: str, files: list[Path] | None = None) -> frozenset[str]:
                      for title in [event["text"].split("\n", 1)[0]] if title)
 
 
-def steam_launches(proc: Path = launch_check.PROC) -> list[str]:
-    """The app IDs of the games Steam's reapers run now."""
-    found = set()
-    try:
-        pids = [entry.name for entry in proc.iterdir() if entry.name.isdigit()]
-    except OSError:
-        return []
-    for pid in pids:
-        app = launch_check.reaper_app(pid, proc) if launch_check._read(pid, "comm", proc).strip() == b"reaper" else None
-        if app:
-            found.add(app)
-    return sorted(found)
-
-
 def status(app_id: str, files: list[Path] | None = None, proc: Path = launch_check.PROC) -> dict:
     """The events of the game's session and which of its programs still run.
 
@@ -153,7 +139,7 @@ def status(app_id: str, files: list[Path] | None = None, proc: Path = launch_che
     if not session:
         # The app IDs Steam's reapers were started for: a game that reports another
         # Steam ID than its shortcut's runs under its shortcut's reaper.
-        return {"app_id": app_id, "known": False, "events": [], "running": [], "reapers": steam_launches(proc)}
+        return {"app_id": app_id, "known": False, "events": [], "running": [], "reapers": launch_check.steam_launches(proc)}
     events = read(files if files is not None else events_files(), session["since"])
     with _lock:
         _log_new(app_id, session, events)

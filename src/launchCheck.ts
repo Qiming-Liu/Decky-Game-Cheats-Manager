@@ -1,6 +1,6 @@
 import timing from "./data/timing.json";
 import { readLaunchDetails } from "./domain/steam";
-import { launcherPrograms, trainerCommand } from "./domain/trainerCommand";
+import { runsLauncher, startedPrograms, trainerCommand } from "./domain/trainerCommand";
 import { checkTrainerLaunch, getGameWindow, getLauncher, getTrainerStatus, logFrontend } from "./utils/backend";
 
 // A trainer or Cheat Engine that opens after the game can take the screen.
@@ -118,7 +118,8 @@ async function report(appId: string, launched = false) {
     // getLauncher, not getLauncherPaths: every game start also brings the
     // script up to date (such as Steam's language for Cheat Engine).
     const [details, launcher] = await Promise.all([readLaunchDetails(appId), getLauncher()]);
-    const programs = launcherPrograms(trainerCommand(details.options, launcher.home), launcher.path, ...launcher.legacy);
+    const command = trainerCommand(details.options, launcher.home), scripts = [launcher.path, ...launcher.legacy];
+    const programs = startedPrograms(command, ...scripts);
     if (!programs.length) {
       // A game can report another Steam ID than the shortcut that started it;
       // Steam's reaper still names the app that was launched.
@@ -136,7 +137,7 @@ async function report(appId: string, launched = false) {
     }
     keepGameInFront(appId, programs);
     followTrainerDialogs(appId, programs);
-    const result = await checkTrainerLaunch(appId, programs, details.compatTool);
+    const result = await checkTrainerLaunch(appId, programs, details.compatTool, runsLauncher(command, ...scripts));
     if (!result.success) logFrontend("warning", `Checking the trainer launch for app ${appId} failed`, result.error);
   } catch (error) {
     logFrontend("warning", `Checking the trainer launch for app ${appId} failed`, error);

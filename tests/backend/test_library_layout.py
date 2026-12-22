@@ -130,34 +130,3 @@ class GameFolderTest(LibraryCase):
         self.assertIsNone(trainer_library.restore_trainer(trainer, [], commit=refuse, app_id="42", game_name="Example"))
         self.assertEqual([child.name for child in self.library.iterdir()], [".gcm-trash"])
         self.assertTrue(cached.exists())
-
-    def test_moving_into_a_library_with_the_same_game_merges_its_folder(self):
-        game = library_games.ensure(self.library, "42", "Example")
-        self._trainer(game / "Here", {"app_ids": ["42"]})
-        target = self.root / "old-library"
-        target.mkdir()
-        # The game had another name when the old library made its folder.
-        there = library_games.ensure(target, "42", "Earlier Name")
-        self._trainer(there / "There", {"app_ids": ["42"]})
-        trainer_library.set_directory(str(target))
-        self.assertEqual([child.name for child in target.iterdir() if not child.name.startswith(".")], ["Earlier Name (42)"])
-        self.assertEqual(sorted(item["name"] for item in trainer_library.scan("42")["trainers"]), ["Here", "There"])
-        self.assertEqual(list(self.library.iterdir()), [])
-        # The same trainer in both is a conflict, and nothing moves.
-        back = self.root / "trainers"
-        clash = library_games.ensure(back, "42", "Example")
-        self._trainer(clash / "Here", {"app_ids": ["42"]})
-        with self.assertRaisesRegex(ValueError, "library_conflict"):
-            trainer_library.set_directory(str(back))
-        self.assertTrue((there / "There" / "Trainer.exe").is_file())
-        self.assertEqual([child.name for child in clash.iterdir() if not child.name.startswith(".")], ["Here"])
-
-    def test_game_folders_move_with_the_library(self):
-        game = library_games.ensure(self.library, "42", "Example")
-        self._trainer(game / "Trainer", {"app_ids": ["42"]})
-        target = self.root / "moved"
-        target.mkdir()
-        trainer_library.set_directory(str(target))
-        item, = trainer_library.scan("42")["trainers"]
-        self.assertEqual(Path(item["path"]), target.resolve() / "Example (42)" / "Trainer")
-        self.assertEqual(list(self.library.iterdir()), [])

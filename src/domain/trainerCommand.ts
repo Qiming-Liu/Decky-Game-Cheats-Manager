@@ -86,6 +86,16 @@ export function launcherPrograms(command: string | undefined, ...scripts: string
   return words?.length === 1 && words[0] !== undefined ? [words[0]] : [command];
 }
 
+/**
+ * The programs whose processes a command leads to, to look for once the game runs. In a
+ * command the plugin did not write, only the words that name a program or table count.
+ */
+export function startedPrograms(command: string | undefined, ...scripts: string[]): string[] {
+  if (!command || launcherArguments(command, scripts)) return launcherPrograms(command, ...scripts);
+  return (parseRawWords(command) ?? []).map(parseLiteralWord)
+    .filter((word): word is string => word !== undefined && /\.(exe|bat|ct|cetrainer)$/i.test(word) && !/(^|[\\/])\.gcm\.bat$/.test(word));
+}
+
 /** True when `command` runs one of the launcher `scripts`. */
 export const runsLauncher = (command: string | undefined, ...scripts: string[]): boolean =>
   launcherArguments(command, scripts) !== undefined;
@@ -180,4 +190,33 @@ export function setProtonLog(source: string, on: boolean, owned: boolean): { val
   const result = options.edit([{ kind: on ? "enable" : "disable", definition: environment(protonLog, on ? "1" : "") }]);
   if (!result.ok) throw new Error("Could not update launch options safely.");
   return { value: result.value.toString(), owned: on };
+}
+
+/** The launcher script `command` runs, wherever the library was when it was written; "" for anything else. */
+const writtenScript = (command: string): string => {
+  const words = parseRawWords(command);
+  const first = words?.length ? parseLiteralWord(words[0]) : undefined;
+  return first?.startsWith("/") && first.endsWith("/.gcm.bat") ? first : "";
+};
+
+/**
+ * The launch options with their trainers where the library is now, or
+ * undefined when nothing in them moved. `locate` says where each path of a
+ * launcher in `folder` is today.
+ */
+export async function followLibrary(source: string, launcher: { path: string; legacy: string[]; home: string },
+  locate: (paths: string[], folder: string) => Promise<string[]>): Promise<string | undefined> {
+  const before = trainerCommand(source, launcher.home);
+  if (!before) return undefined;
+  const written = writtenScript(before);
+  const scripts = [launcher.path, ...launcher.legacy, ...written ? [written] : []];
+  const programs = launcherPrograms(before, ...scripts);
+  if (!programs.length || !programs.every(program => program.startsWith("/"))) return undefined;
+  const paths = [launcherCheatEngine(before, ...scripts), ...programs];
+  const now = await locate(paths, written && folderOf(written));
+  if (now.every((path, index) => path === paths[index]) && (!written || samePath(written, launcher.path))) return undefined;
+  const [engine, ...moved] = now;
+  const folders = [launcher.path, ...engine ? [engine] : [], ...moved].map(folderOf);
+  return setTrainerCommand(source, launcherCommand(launcher.path, moved, engine), [...new Set(folders)],
+    { script: launcher.path, scripts: scripts.slice(1), libraries: scripts.slice(1).map(folderOf), home: launcher.home });
 }

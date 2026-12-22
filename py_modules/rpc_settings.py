@@ -27,7 +27,7 @@ class SettingsRpc:
     @user_action(lambda: "Reset settings and custom launch options")
     async def reset_settings(self):
         """Plugin settings and the custom option list back to their defaults.
-        Downloaded trainers and the library folder stay."""
+        Downloaded trainers stay."""
         try:
             settings = await asyncio.to_thread(plugin_settings.reset)
             options = await asyncio.to_thread(custom_options.reset)

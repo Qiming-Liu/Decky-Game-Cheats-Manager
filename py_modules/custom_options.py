@@ -55,7 +55,8 @@ def _clean(options) -> list[dict]:
             option["preset"] = item["preset"]
         if item.get("detected") is True:
             option["detected"] = True
-        # An option with an app ID belongs to that game only; others are global.
+        # An option with an app ID is listed by that game only; others are global: every
+        # game lists them, each with its own switch (see OptionGroup in custom.ts).
         app_id = item.get("app_id")
         if app_id is not None:
             if not isinstance(app_id, str) or not app_id.isascii() or not app_id.isdigit() or len(app_id) > 20:

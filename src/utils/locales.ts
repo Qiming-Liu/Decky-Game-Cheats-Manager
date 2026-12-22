@@ -18,6 +18,7 @@ function translations(messages: Messages) {
     occupiedBy: (value: string) => messages.occupiedBy.replace("{value}", () => value),
     databaseDate: (date: string) => messages.databaseDate.replace("{date}", () => date),
     activeDownloads: (count: number) => messages.activeDownloads.replace("{count}", () => String(count)),
+    libraryMoved: (count: number) => messages.libraryMoved.replace("{count}", () => String(count)),
     moreCount: (count: number) => messages.moreCount.replace("{count}", () => String(count)),
     selectedCount: (count: number) => messages.selectedCount.replace("{count}", () => String(count)),
     compatWarnShort: (tool: string) => messages.compatWarnShort.replace("{tool}", () => tool),

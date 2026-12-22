@@ -8,7 +8,8 @@ export const getGameWindow = callable<[app_id: string, programs: string[]],
     dialog_in_front?: boolean; hidden_dialog?: number; trainer_windows?: number[] }>("get_game_window");
 
 /** Records in the log how the game's trainers started, once the starter has followed them. */
-export const checkTrainerLaunch = callable<[app_id: string, programs: string[], compat_tool: string], { success: boolean; error?: string }>(
+export const checkTrainerLaunch = callable<[app_id: string, programs: string[], compat_tool: string, through_launcher: boolean],
+  { success: boolean; error?: string }>(
   "check_trainer_launch");
 
 /** One thing a started program did, as the starter saw it (py_modules/trainer_events.py). */

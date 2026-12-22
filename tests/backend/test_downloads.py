@@ -109,7 +109,9 @@ class DownloadsTest(LibraryCase):
             linked.symlink_to(self.library, target_is_directory=True)
         except OSError:
             self.skipTest("symlinks unavailable")
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(linked)})
+        patcher = patch.object(library_settings, "DEFAULT_DIRECTORY", str(linked))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         job = self._install()
         self.assertEqual(job["state"], "done", job["error"])
         self.assertEqual(job["path"], trainer_library.scan("1245620", "Elden Ring")["trainers"][0]["path"])
@@ -169,14 +171,6 @@ class DownloadsTest(LibraryCase):
         self.assertEqual(calls, 2)
         self.assertTrue(all(job["state"] == "cancelled" for job in trainer_download.jobs()))
         self.assertEqual(list(self.library.iterdir()), [])
-
-    def test_switching_folder_during_download_publishes_to_latest_path(self):
-        job = self._install(switch=True)
-        self.assertEqual(job["state"], "done", job["error"])
-        self.assertEqual(Path(job["path"]).parent.parent, (self.root / "latest-library").resolve())
-        self.assertEqual(len(trainer_library.scan()["trainers"]), 1)
-        self.assertEqual(list(self.library.iterdir()), [])
-        self.assertEqual(list((self.root / "new-library").iterdir()), [])
 
     def test_failed_extraction_cleans_staging_without_touching_existing_files(self):
         existing = self.library / "existing.CT"

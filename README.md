@@ -23,8 +23,8 @@ The Quick Access panel shows how to open a game's page, links to **Advanced sett
 and **About**, and the downloads in progress. While a game runs with a Cheat Table, it
 shows that table's switches instead (see [Cheat Tables](#cheat-tables)).
 
-Trainers are stored in `~/DeckyGCM/` by default; the folder can be changed in
-**Advanced settings**.
+Trainers are stored in `~/DeckyGCM/`. A library an earlier version kept in another folder is
+moved there, and the launch options of every game that uses it are updated.
 
 Each game (or non-Steam shortcut) gets one folder there, named after the game and its
 app ID, with one folder per downloaded trainer inside:

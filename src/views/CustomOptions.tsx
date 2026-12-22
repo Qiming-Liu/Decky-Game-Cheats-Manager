@@ -134,6 +134,8 @@ export default function CustomOptions({ appId }: { appId: string }) {
       await update(current => setOptionEnabled(current, option, true, context), `Turn on new custom option "${name}"`);
     }} closeModal={() => modal.Close()} />, window);
   }
+  // Editing or deleting a global option changes the list every game shows, but the
+  // launch options of this game only: each game's switch is its own (OptionGroup).
   function edit(option: CustomOption) {
     const modal = showModal(<OptionEditor t={t} option={option} group={group} onSave={async (name, definitions) => {
       // The live "user launch options" row is saved under a new ID when first changed.

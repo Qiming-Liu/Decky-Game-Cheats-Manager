@@ -52,7 +52,7 @@ export const menuItemLabel = () => PLUGIN_NAME;
 // at the presentation boundary without changing identifiers or diagnostic logs.
 const errorKeys: Record<string, keyof Translations> = {
   library_unavailable: "libraryUnavailable", library_changed: "libraryChanged",
-  library_conflict: "libraryConflict", library_nested: "libraryNested",
+  library_conflict: "libraryConflict",
   invalid_app_id: "invalidAppId", invalid_program_path: "invalidProgramPath", unknown_trainer: "trainerMissing",
   plugin_stopping: "stopping", keyword_too_short: "keywordTooShort", database_missing: "databaseMissing",
   "Trainer no longer exists. Refresh the library.": "trainerMissing",
@@ -64,9 +64,10 @@ const errorKeys: Record<string, keyof Translations> = {
   "The table file could not be read.": "tableUnreadable", "The table file is too large.": "tableUnreadable",
   "This trainer is shared with another game and cannot be deleted here.": "sharedTrainer",
   "Trainer is outside the current library.": "outsideLibrary",
+  "The trainer trash folder is not owned by this plugin.": "foreignTrash",
+  "The trainer trash path must be a regular folder.": "foreignTrash",
   "Only trainers downloaded or imported by this plugin can be deleted.": "unmanagedTrainer",
   "Unknown download for this game.": "unknownDownload",
-  "Choose an existing folder.": "invalidFolder", "Choose a folder, not a file.": "folderRequired",
   "No .exe or .CT trainer files found in the download.": "noTrainerFiles",
   "No GCM data source configured": "dataSourceMissing",
   "Could not load GCM authentication configuration": "dataSourceInvalid",

@@ -48,10 +48,31 @@ class LaunchCheckTest(unittest.TestCase):
     def test_a_launcher_that_never_ran_is_reported(self):
         with patch.object(launch_check, "log_files", return_value=[self.root / ".gcm-launch.log"]), \
                 patch.object(launch_check, "find_processes", return_value=[]), \
+                patch.object(launch_check, "steam_launches", return_value=["413150"]), \
+                patch.object(launch_check, "_taken_at", float("-inf")), \
                 self.assertLogs(level="WARNING") as logs:
             launch_check.check("413150", ["/t/Trainer.exe"], "GE-Proton11-11")
         self.assertIn("the launcher left no record", logs.output[0])
         self.assertIn("no trainer process runs (trainer.exe)", logs.output[1])
+
+    def test_nothing_is_warned_about_a_start_that_went_as_it_should(self):
+        log = self.root / ".gcm-launch.log"
+        with patch.object(launch_check, "log_files", return_value=[log]), \
+                patch.object(launch_check, "find_processes", return_value=[]), \
+                patch.object(launch_check, "steam_launches", return_value=[]), \
+                patch.object(launch_check, "_taken_at", float("-inf")), \
+                self.assertNoLogs(level="WARNING"):
+            # The command names the trainer itself, and the game was closed again.
+            launch_check.check("1", ["/t/Trainer.exe"], "", through_launcher=False)
+            # One start, checked under the shortcut's ID and the game's own.
+            log.write_text("starter: started Trainer.exe")
+            launch_check.check("2", ["/t/Trainer.exe"], "")
+            launch_check.check("3", ["/t/Trainer.exe"], "")
+
+    def test_running_games_are_read_from_steams_reapers(self):
+        self.process(10, 1, "reaper", ["reaper", "SteamLaunch", "AppId=413150", "--", "proton"])
+        self.process(11, 1, "steam", ["steam"])
+        self.assertEqual(launch_check.steam_launches(self.proc), ["413150"])
 
 
 if __name__ == "__main__":

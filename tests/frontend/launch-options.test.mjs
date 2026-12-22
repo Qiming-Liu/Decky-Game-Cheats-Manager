@@ -375,3 +375,41 @@ test("PROTON_LOG goes with the trainers and only the plugin's own value leaves a
   assert.deepEqual(setProtonLog("PROTON_LOG=1 %command%", false, false), { value: "PROTON_LOG=1 %command%", owned: false });
   assert.deepEqual(setProtonLog("PROTON_LOG=0 %command%", false, true), { value: "PROTON_LOG=0 %command%", owned: false });
 });
+
+test("launch options written for an earlier trainer folder follow the library to its one place", async () => {
+  const { followLibrary, setTrainerCommand, launcherCommand, launcherPrograms, launcherCheatEngine, trainerCommand } = loadDomain();
+  const home = "/home/deck", script = "/home/deck/DeckyGCM/.gcm.bat", old = "/run/media/deck/SD/GCM";
+  const launcher = { path: script, legacy: ["/home/deck/homebrew/settings/DeckyGCM/launch.bat", `${old}/.gcm.bat`], home };
+  const locate = async paths => paths.map(path => path.replace(old, "/home/deck/DeckyGCM"));
+  const written = (from, programs, engine) => setTrainerCommand("MANGOHUD=1 %command% -windowed", launcherCommand(from, programs, engine), undefined, { home });
+  const table = await followLibrary(written(`${old}/.gcm.bat`, [`${old}/G (42)/T/a b.exe`, `${old}/G (42)/T/t.ct`], `${old}/CE/Cheat Engine.exe`), launcher, locate);
+  const command = trainerCommand(table, home);
+  assert.deepEqual([...launcherPrograms(command, script)], ["/home/deck/DeckyGCM/G (42)/T/a b.exe", "/home/deck/DeckyGCM/G (42)/T/t.ct"]);
+  assert.equal(launcherCheatEngine(command, script), "/home/deck/DeckyGCM/CE/Cheat Engine.exe");
+  assert.ok(table.startsWith("MANGOHUD=1 ") && table.endsWith("%command% -windowed"), table);
+  assert.ok(!table.includes(old), table);
+  // A program that stays where it is still gets the current launcher, which is not deleted with the old folder.
+  const outside = await followLibrary(written(`${old}/.gcm.bat`, ["/home/deck/Downloads/x.exe"]), launcher, async paths => paths);
+  assert.deepEqual([...launcherPrograms(trainerCommand(outside, home), script)], ["/home/deck/Downloads/x.exe"]);
+  // Nothing to change: already here, no trainers, or another tool's command.
+  assert.equal(await followLibrary(written(script, ["/home/deck/DeckyGCM/x.exe"]), launcher, locate), undefined);
+  assert.equal(await followLibrary("MANGOHUD=1 %command%", launcher, locate), undefined);
+  assert.equal(await followLibrary("PROTON_REMOTE_DEBUG_CMD='tool --flag' %command%", launcher, locate), undefined);
+});
+
+test("%command% inside a longer word is left alone", () => {
+  const { LaunchOptions, setTrainerCommand } = loadDomain();
+  for (const source of [`eval $(echo "%command%" | sed 's/Launcher/Game/')`, `bash -c 'exec "%command%"'`]) {
+    assert.equal(LaunchOptions.parse(source).editable, false, source);
+    assert.throws(() => setTrainerCommand(source, "/home/deck/Trainer.exe"), /cannot be edited safely/);
+  }
+  assert.equal(LaunchOptions.parse(`bash -c 'exec "$@"' -- %command%`).editable, true);
+});
+
+test("a command the plugin did not write is searched for the programs it names", () => {
+  const { startedPrograms, launcherCommand } = loadDomain();
+  const script = "/home/deck/DeckyGCM/.gcm.bat";
+  assert.deepEqual([...startedPrograms(`/home/deck/run.sh "Z:\\\\t\\\\Dragon's Trainer.exe" --quiet`, script)], ["Z:\\t\\Dragon's Trainer.exe"]);
+  assert.deepEqual([...startedPrograms("/home/deck/run.sh --quiet", script)], []);
+  assert.deepEqual([...startedPrograms(launcherCommand(script, ["/home/deck/DeckyGCM/T/a.exe"]), script)], ["/home/deck/DeckyGCM/T/a.exe"]);
+});

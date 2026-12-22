@@ -1,14 +1,12 @@
 import { isActiveJob } from "../domain/trainerList";
 import timing from "../data/timing.json";
-import { FileSelectionType, openFilePicker } from "@decky/api";
 import { Dropdown, Focusable, Toggle } from "@decky/ui";
 import { ReactNode, useEffect, useState } from "react";
 import { changeSettings, useSettings } from "../hooks/useSettings";
 import { changeCheatEngine, downloadCheatEngine, useCheatEngine } from "../hooks/useCheatEngine";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
-import { invalidateLibrary } from "../hooks/useLibrary";
 import {
-  DatabaseState, getLibrarySettings, LAUNCH_DELAYS, logFrontend, refreshDatabase, setLibraryDirectory,
+  DatabaseState, getLibrarySettings, LAUNCH_DELAYS, logFrontend, refreshDatabase,
 } from "../utils/backend";
 import { errorKey, errorMessage, useTranslations } from "../utils/i18n";
 import { Translations } from "../utils/locales";
@@ -31,7 +29,7 @@ function failureReason(t: Translations, error: string) {
   return t.failServer;
 }
 
-/** A small card of the storage section: label, value, hint and one button. */
+/** A small card of the storage section: label, value, hint and a button, if any. */
 function Card({ label, children, hint, action }: { label: string; children: ReactNode; hint: ReactNode; action: ReactNode }) {
   return <Focusable flow-children="column" aria-label={label} style={{
     boxSizing: "border-box", padding: "clamp(8px, 1.5vh, 12px) 14px", borderRadius: 4, background: "rgba(0,0,0,.28)",
@@ -70,19 +68,6 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
     try { await work(); }
     catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
     finally { setBusy(false); }
-  }
-  async function chooseFolder() {
-    let path: string;
-    try {
-      const picked = await openFilePicker(FileSelectionType.FOLDER, directory || "~", false, true);
-      path = picked.realpath || picked.path;
-    } catch { return; }
-    await run(async () => {
-      const result = await setLibraryDirectory(path);
-      if (!result.success) throw new Error(result.error);
-      setDirectory(result.directory || path);
-      invalidateLibrary();
-    });
   }
   function updateDatabase() {
     setDatabase(previous => previous && { ...previous, updating: true, progress: { done: 0, total: 0 }, error: "" });
@@ -157,8 +142,7 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
       <Focusable flow-children="column" style={{ display: "flex", flexDirection: "column", minHeight: 0, overflowY: "auto" }}>
         <SectionTitle first>{t.storage}</SectionTitle>
         <Focusable flow-children={embedded ? "column" : "row"} style={{ display: "grid", gridTemplateColumns: embedded ? "minmax(0, 1fr)" : "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
-          <Card label={t.folder} hint={t.pathMoveHint}
-            action={<Button style={cardButton} disabled={busy || !directory} onClick={() => { void chooseFolder(); }}>{t.changePath}</Button>}>
+          <Card label={t.folder} hint="" action={null}>
             <div style={{ ...mono, fontSize: 13, color: colors.text, lineHeight: 1.45 }}>{directory || t.loading}</div>
           </Card>
           {databaseCard}

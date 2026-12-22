@@ -46,7 +46,7 @@ CE_CONTEXT_NAME = ".gcm-ce-context.dll"
 LOG_NAME = ".gcm-launch.log"
 # What the started programs did (window, message boxes, exit), read by trainer_events.
 EVENTS_NAME = ".gcm-events.log"
-# Files the launcher owns in a folder; library migration leaves them behind.
+# Files the launcher owns in a folder.
 FILES = (NAME, STARTER_NAME, PIPE_WAIT_NAME, CE_CONTEXT_NAME, LOG_NAME, EVENTS_NAME)
 LEGACY_PATH = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "launch.bat")
 LEGACY_STARTER_NAME = "gcm-start.exe"
@@ -228,6 +228,12 @@ def _alias(library: Path) -> str:
         return ""
 
 
+def _earlier() -> list[str]:
+    """The script of the folder the library is moving from."""
+    folder = library_settings.earlier_directory()
+    return [os.path.join(folder, NAME)] if folder else []
+
+
 def paths() -> dict:
     """The script paths launch options may name, like script() but writing nothing.
 
@@ -235,7 +241,7 @@ def paths() -> dict:
     library's script is named even before it is written: launch options that
     name it are the plugin's either way."""
     library = Path(library_settings.directory()).resolve()
-    return {"path": str(library / NAME), "legacy": [str(Path(LEGACY_PATH))]}
+    return {"path": str(library / NAME), "legacy": [str(Path(LEGACY_PATH)), *_earlier()]}
 
 
 def script() -> dict:
@@ -246,8 +252,6 @@ def script() -> dict:
     recognized."""
     settings, language = plugin_settings.load(), steam_library.language()
     legacy = Path(LEGACY_PATH)
-    # The library lock first: a migration in progress finishes before the
-    # script goes into the library, so it lands in the new folder.
     with library_settings.LOCK, _lock:
         _write(legacy, _render(settings, language))
         (legacy.parent / LEGACY_STARTER_NAME).unlink(missing_ok=True)
@@ -258,5 +262,5 @@ def script() -> dict:
             _write(current, _render(settings, language, _alias(library)))
         except OSError as error:
             decky.logger.warning("Could not write the launcher into the library: %s", error)
-            return {"path": str(legacy), "legacy": []}
-    return {"path": str(current), "legacy": [str(legacy)]}
+            return {"path": str(legacy), "legacy": _earlier()}
+    return {"path": str(current), "legacy": [str(legacy), *_earlier()]}

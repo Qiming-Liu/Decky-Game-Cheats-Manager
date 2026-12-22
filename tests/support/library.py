@@ -36,16 +36,15 @@ class LibraryCase(unittest.TestCase):
         settings = patch.object(library_settings, "SETTINGS_PATH", str(self.root / "settings.json"))
         settings.start()
         self.addCleanup(settings.stop)
-        default = patch.object(library_settings, "DEFAULT_DIRECTORY", str(self.root / "DeckyGCM"))
+        default = patch.object(library_settings, "DEFAULT_DIRECTORY", str(self.library))
         default.start()
         self.addCleanup(default.stop)
-        trainer_library.set_directory(str(self.library))
         write_fixture_db()
         downloads = patch.object(trainer_download, "manager", trainer_download.DownloadManager())
         downloads.start()
         self.addCleanup(downloads.stop)
 
-    def _install(self, filename="trainer.zip", payload=None, app_id="1245620", switch=False, version="1.0"):
+    def _install(self, filename="trainer.zip", payload=None, app_id="1245620", version="1.0"):
         payload = payload if payload is not None else zip_bytes({"v1/Trainer.exe": b"trainer", "instructions.txt": b"help"})
         trainer = {"id": "example", "trainer_name": "[FL] Elden Ring Trainer", "game_name": "Elden Ring",
                    "origin": "fling_main", "version": version, "url": "catalog/trainer.zip"}
@@ -55,12 +54,6 @@ class LibraryCase(unittest.TestCase):
             path = Path(directory) / filename
             path.write_bytes(payload)
             callback(len(payload), len(payload))
-            if switch:
-                for name in ("new-library", "latest-library"):
-                    other = self.root / name
-                    other.mkdir()
-                    trainer_library.set_directory(str(other))
-                self.assertTrue(path.is_file())
             return str(path)
 
         async def run():

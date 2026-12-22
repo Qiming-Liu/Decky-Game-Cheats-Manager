@@ -30,7 +30,13 @@ export interface LibraryResponse {
 }
 
 export const getLibrary = callable<[app_id: string, game_name: string], LibraryResponse>("get_library");
-export const setLibraryDirectory = callable<[path: string], LibraryResponse>("set_library_directory");
+
+/** Copies trainers back from a folder chosen in an earlier version; `ready` once the launch options can follow. */
+export const moveLibrary = callable<[], { pending: boolean; ready: boolean; error: string }>("move_library");
+/** Where each path of launch options written for a launcher in `scriptFolder` is now. */
+export const locateTrainers = callable<[paths: string[], scriptFolder: string], string[]>("locate_trainers");
+/** Removes the originals once no launch options name them; false while some still may. */
+export const finishLibraryMove = callable<[], boolean>("finish_library_move");
 
 export interface DatabaseState extends DatabaseStatus {
   updating?: boolean;

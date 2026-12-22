@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import decky
@@ -37,6 +38,8 @@ _REAPER_APP = re.compile(r"\bAppId=(\d+)")
 _stop = threading.Event()
 _lock = threading.Lock()
 _watching: set[str] = set()
+# When the launch log last held lines: one start checked under two app IDs shares them.
+_taken_at = float("-inf")
 
 
 def log_files() -> list[Path]:
@@ -102,6 +105,20 @@ def reaper_app(pid: str, proc: Path = PROC) -> str | None:
     return None
 
 
+def steam_launches(proc: Path = PROC) -> list[str]:
+    """The app IDs of the games Steam's reapers run now."""
+    found = set()
+    try:
+        pids = [entry.name for entry in proc.iterdir() if entry.name.isdigit()]
+    except OSError:
+        return []
+    for pid in pids:
+        app = reaper_app(pid, proc) if _read(pid, "comm", proc).strip() == b"reaper" else None
+        if app:
+            found.add(app)
+    return sorted(found)
+
+
 def _base(word: str) -> str:
     return re.split(r"[\\/]", word)[-1].lower()
 
@@ -148,29 +165,38 @@ def _describe(process: dict) -> str:
     return f"{process['name']} pid {process['pid']}: {values}; {owner}"
 
 
-def check(app_id: str, programs: list[str], tool: str):
-    """Logs what the launch log and the system show of the game's trainers."""
+def check(app_id: str, programs: list[str], tool: str, through_launcher: bool = True):
+    """Logs what the launch log and the system show of the game's trainers. Only what
+    is really missing is a warning: a command that skips the launcher leaves no record,
+    and a trainer ends with its game."""
+    global _taken_at
     logger = decky.logger
     header = f"Trainer launch for app {app_id}" + (f" ({tool})" if tool else "")
     lines = take_lines(log_files())
     for line in lines:
         logger.info("%s: %s", header, line)
-    if not lines:
+    if lines:
+        _taken_at = time.monotonic()
+    elif through_launcher and time.monotonic() - _taken_at > WATCH_SECONDS:
         logger.warning("%s: the launcher left no record; Proton did not run it, or it could not write its log", header)
     processes = find_processes(programs)
     if not processes:
-        logger.warning("%s: no trainer process runs (%s)", header, ", ".join(sorted({_base(p) for p in programs})))
+        names = ", ".join(sorted({_base(p) for p in programs}))
+        if app_id in steam_launches():
+            logger.warning("%s: no trainer process runs (%s)", header, names)
+        else:
+            logger.info("%s: the game has already ended, and its trainers with it (%s)", header, names)
         return
     for process in processes:
         logger.info("%s: %s", header, _describe(process))
     logger.info("%s: gamescope: %s", header, gamescope_windows(processes[0]["environment"]))
 
 
-def _run(app_id: str, programs: list[str], tool: str):
+def _run(app_id: str, programs: list[str], tool: str, through_launcher: bool):
     try:
         delay = plugin_settings.load().get("launch_delay", 0)
         if not _stop.wait(WATCH_SECONDS + (delay if isinstance(delay, int) else 0)):
-            check(app_id, programs, tool)
+            check(app_id, programs, tool, through_launcher)
     except Exception:  # A diagnostic must never take the plugin down.
         decky.logger.exception("Checking the trainer launch for app %s failed", app_id)
     finally:
@@ -178,7 +204,7 @@ def _run(app_id: str, programs: list[str], tool: str):
             _watching.discard(app_id)
 
 
-def watch(app_id: str, programs: list, tool: str = ""):
+def watch(app_id: str, programs: list, tool: str = "", through_launcher: bool = True):
     """Checks the game's trainers once the starter has followed them."""
     if not isinstance(app_id, str) or not app_id.isdigit():
         raise ValueError("Invalid app ID.")
@@ -189,7 +215,7 @@ def watch(app_id: str, programs: list, tool: str = ""):
         if app_id in _watching or _stop.is_set():
             return
         _watching.add(app_id)
-    threading.Thread(target=_run, args=(app_id, programs, str(tool or "")), name=f"launch-check-{app_id}",
+    threading.Thread(target=_run, args=(app_id, programs, str(tool or ""), bool(through_launcher)), name=f"launch-check-{app_id}",
                      daemon=True).start()
 
 

@@ -20,10 +20,11 @@ from rpc_common import user_action
 
 
 class GameRpc:
-    async def check_trainer_launch(self, app_id: str, programs: list, compat_tool: str = ""):
+    async def check_trainer_launch(self, app_id: str, programs: list, compat_tool: str = "",
+                                   through_launcher: bool = True):
         # Runs in the background and only writes to the log.
         try:
-            launch_check.watch(app_id, programs, compat_tool)
+            launch_check.watch(app_id, programs, compat_tool, through_launcher)
             trainer_events.begin(app_id, [program for program in programs if isinstance(program, str) and program])
             # Cheat Engine is pointed at the game without waiting for anyone to
             # open the panel, unless the player turned that off.

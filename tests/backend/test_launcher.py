@@ -43,33 +43,14 @@ class LauncherTest(unittest.TestCase):
         # Hidden, so the library does not list it as a trainer.
         self.assertEqual(trainer_library.scan()["trainers"], [])
         # Without a writable library, new launch options use the old place.
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.root / "launch.bat" / "x")})
-        self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
+        with patch.object(library_settings, "DEFAULT_DIRECTORY", str(self.root / "launch.bat" / "x")):
+            self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
 
     def test_pollers_get_the_paths_without_writing_anything(self):
         self.assertEqual(launcher.paths(), {"path": str(self.library.resolve() / ".gcm.bat"),
                                             "legacy": [str(self.root / "launch.bat")]})
         self.assertFalse((self.root / "launch.bat").exists())
         self.assertFalse(self.library.exists())
-
-    def test_the_library_folder_is_read_without_waiting_for_a_migration(self):
-        import threading
-        self.assertEqual(library_settings.directory(), str(self.library))
-        moved = self.root / "moved"
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(moved)})
-        holding, release = threading.Event(), threading.Event()
-        def migrate():
-            with library_settings.LOCK:
-                holding.set()
-                release.wait(5)
-        worker = threading.Thread(target=migrate)
-        worker.start()
-        try:
-            holding.wait(5)
-            self.assertEqual(library_settings.directory(), str(moved))
-        finally:
-            release.set()
-            worker.join()
 
     def test_relative_programs_start_from_the_script_folder(self):
         self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n', self.read())
@@ -113,7 +94,8 @@ class LauncherTest(unittest.TestCase):
 
     def test_a_library_without_an_ascii_path_is_named_through_a_link(self):
         library = self.root / "修改器"
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(library)})
+        patcher = patch.object(library_settings, "DEFAULT_DIRECTORY", str(library))
+        patcher.start()
         try:
             (self.root / "probe").symlink_to(self.root, target_is_directory=True)
         except OSError:
@@ -132,7 +114,7 @@ class LauncherTest(unittest.TestCase):
         self.assertIn('if defined GCM_PROGRAM_HOME for %%i in ("%GCM_PROGRAM_HOME%") do set "GCM_TABLE=%%~si"', text)
         # The old place keeps the plain script; an ASCII library again drops the link.
         self.assertIn('set "GCM_HOME="\r\n', (self.root / "launch.bat").read_bytes().decode("ascii"))
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.library)})
+        patcher.stop()
         launcher.script()
         self.assertFalse(link.is_symlink())
 
