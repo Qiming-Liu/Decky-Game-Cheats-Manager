@@ -9,7 +9,7 @@ import {
   engineDownload, isActiveJob, jobPercent, jobsWithRows, needsCheatEngine, nextFinishedDownload, orderByName, pageOf, pagesWith, programLabel, rowAction,
 } from "../domain/trainerList";
 import { invalidateLibrary, useLibrary } from "../hooks/useLibrary";
-import { trackDownload, useDownloads } from "../hooks/useDownloads";
+import { trackDownload, usedDownloads, useDownloads } from "../hooks/useDownloads";
 import { useSettings } from "../hooks/useSettings";
 import { useTrainerLaunch } from "../hooks/useTrainerLaunch";
 import { useGameEnvironment } from "../hooks/useGameEnvironment";
@@ -35,7 +35,6 @@ const PAGE_SIZE = data.page_size;
 // Downloads started before this load (kept by the backend across a frontend
 // reload) are never applied, so reopening the page does not switch trainers.
 const LOADED_AT = Date.now() / 1000;
-const autoSelected = new Set<string>();
 
 /** `unsupportedTool` names the game's compatibility tool when it is known to break trainers. */
 export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { appId: string; gameName: string; unsupportedTool?: string }) {
@@ -145,9 +144,9 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   useEffect(() => {
     if (!settingsLoaded || !launch.ready || busy) return;
     const next = nextFinishedDownload(jobs, trainers,
-      { loadedAt: LOADED_AT, handled: autoSelected, engineInstalled: Boolean(engine?.installed) });
+      { loadedAt: LOADED_AT, handled: usedDownloads, engineInstalled: Boolean(engine?.installed) });
     if (!next) return;
-    autoSelected.add(next.job.id);
+    usedDownloads.add(next.job.id);
     const programs = launchableFiles(next.trainer);
     if (programs.length === 1 && launch.indexOf(next.trainer) < 0) void action(() => launch.select(next.trainer, programs[0]));
     else if (programs.length > 1) setOpen(next.trainer.id);

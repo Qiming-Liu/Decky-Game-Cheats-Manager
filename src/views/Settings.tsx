@@ -5,6 +5,7 @@ import { cancelDownload, cleanupTrash } from "../utils/backend";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
 import { refreshUpdate, useUpdate } from "../hooks/useUpdate";
 import { type RunningTable, useRunningGame } from "../hooks/useRunningTable";
+import InGame from "./InGame";
 import TablePanel from "./TablePanel";
 import TrainerStatus from "./TrainerStatus";
 import { useGameEnvironment } from "../hooks/useGameEnvironment";
@@ -20,6 +21,7 @@ import { UpdateDot } from "./update";
  * The Quick Access panel: how to open a game page, the way to the settings
  * and running downloads. While a game runs with trainers, what they did comes
  * first; with a table, the table's switches take the place of the first two.
+ * While any game runs, a trainer or program can be started beside it (InGame).
  */
 export default function Settings() {
   const t = useTranslations();
@@ -35,7 +37,7 @@ export default function Settings() {
   const active = useDownloads().filter(isActiveJob);
   const game = useRunningGame();
   const running = game?.table ? game as RunningTable : undefined;
-  const environment = useGameEnvironment(game?.appId, game?.programs ?? [], "", Boolean(game));
+  const environment = useGameEnvironment(game?.programs.length ? game.appId : undefined, game?.programs ?? [], "", Boolean(game?.programs.length));
   async function cancel(jobId: string, appId: string) {
     setCancelling(previous => new Set(previous).add(jobId));
     try { trackDownload(await cancelDownload({ appId, jobId })); }
@@ -46,13 +48,14 @@ export default function Settings() {
   // the rows and buttons shared with the pages bring theirs.
   return <PanelSection>
     <style>{".gcm-panel-link.gpfocus { background: #dcdedf !important; color: #0e141b !important; }" + NAV_GLYPH_CSS + FOCUS_CSS}</style>
-    {game && <TrainerStatus key={game.appId} appId={game.appId} hints={environmentHints(environment, game.untracked)} />}
+    {game && game.programs.length > 0 && <TrainerStatus key={game.appId} appId={game.appId} hints={environmentHints(environment, game.untracked)} />}
+    {running && <TablePanel key={running.table} running={running} collectorAtRisk={collectorAtRisk(environment)} />}
+    {game && <InGame key={`${game.appId}:in-game`} game={game} />}
     {!running && <>
       <PanelSectionRow><HowTo /></PanelSectionRow>
       <PanelLink route={SETTINGS_ROUTE} icon={<GearIcon />}>{t.advancedSettings}</PanelLink>
       <PanelLink route={ABOUT_ROUTE} icon={<InfoIcon />}>{t.aboutPlugin}{latest && <UpdateDot />}</PanelLink>
     </>}
-    {running && <TablePanel key={running.table} running={running} collectorAtRisk={collectorAtRisk(environment)} />}
     {active.length > 0 && <PanelSectionRow>
       <Focusable flow-children="column" aria-label={t.downloadsTitle} style={{
         boxSizing: "border-box", padding: "12px 14px", borderRadius: 4, background: "rgba(0,0,0,.28)", marginBottom: 14,

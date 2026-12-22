@@ -296,5 +296,12 @@
   "hintOldWow64": "32 位游戏运行在旧式 WoW64 中 · 若修改器找不到地址，可在启动项加入 PROTON_USE_WOW64=1 后重试",
   "hintBrokenMono": "此 Proton 自带 Wine Mono 11.2.0 · 基于 .NET 的修改器可能无法打开窗口，可换用其他 Proton 版本",
   "hintUntracked": "Steam 未将运行中的游戏识别为此快捷方式 · 按 Steam 键可能无法在游戏和修改器之间切换",
-  "panelNeedsDotnet": "可能需要 Microsoft .NET"
+  "panelNeedsDotnet": "可能需要 Microsoft .NET",
+  "runningNow": "正在运行",
+  "startBeside": "在游戏中启动",
+  "startFile": "选择文件启动",
+  "startNow": "启动",
+  "downloadAndStart": "下载并启动",
+  "gameNotReady": "没有找到用 Proton 运行的游戏，请进入游戏后再试。",
+  "startFailed": "启动失败，请重试。"
 }

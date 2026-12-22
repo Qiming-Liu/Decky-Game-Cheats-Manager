@@ -1,13 +1,14 @@
-import { useTranslations, errorMessage, initLanguage, getSearchLanguage } from "../utils/i18n";
+import { useTranslations, errorMessage } from "../utils/i18n";
 import { Focusable, Spinner, TextField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import {
-  cancelDownload, DatabaseStatus, DownloadJob, downloadTrainer, getDatabaseStatus, logFrontend, searchTrainers, TrainerResult,
+  cancelDownload, DownloadJob, downloadTrainer, TrainerResult,
 } from "../utils/backend";
 import { useLibrary, invalidateLibrary } from "../hooks/useLibrary";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
 import { downloadCheatEngine, useCheatEngine } from "../hooks/useCheatEngine";
-import { databaseDate, rankResults } from "../domain/search";
+import { useTrainerSearch } from "../hooks/useTrainerSearch";
+import { databaseDate } from "../domain/search";
 import { activeVersion, downloadedVersion, originLabel, unreadDownloads } from "../domain/trainer";
 import { isActiveJob, jobPercent } from "../domain/trainerList";
 import { Button, colors, jobStateLabel, Progress, Row, Status } from "./shell";
@@ -25,37 +26,10 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
   useEffect(() => { if (!libraryLoading) done().forEach(id => read.add(id)); }, [libraryLoading]);
   const unread = libraryLoading ? unreadDownloads(jobs, appId, read) : [];
   const [keyword, setKeyword] = useState(initialKeyword);
-  const [results, setResults] = useState<TrainerResult[]>([]);
-  const [message, setMessage] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searched, setSearched] = useState(false);
+  const { results, message, setMessage, searching, searched, database, search } = useTrainerSearch(library?.game_name);
   const [starting, setStarting] = useState(new Set<string>());
-  const [database, setDatabase] = useState<DatabaseStatus>();
-  const sequence = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
-  async function search(query: string, cachedOnly = false) {
-    if (!query.trim()) return;
-    const request = ++sequence.current;
-    setSearching(true); setMessage(""); setResults([]);
-    try {
-      const status = await getDatabaseStatus().catch(() => undefined);
-      if (request === sequence.current) setDatabase(status);
-      if (cachedOnly && !status?.ready) return;
-      if (request !== sequence.current) return;
-      await initLanguage();
-      if (request !== sequence.current) return;
-      const response = await searchTrainers(query, getSearchLanguage());
-      if (request !== sequence.current) return;
-      setSearched(true);
-      if (!response.success) setMessage(response.error || "searchFailed");
-      else { setResults(rankResults(response.results, [query, library?.game_name])); if (!response.results.length) setMessage("noResults"); }
-    } catch (error) {
-      logFrontend("error", "Trainer search failed", error);
-      if (request === sequence.current) setMessage("searchFailed");
-    }
-    finally { if (request === sequence.current) setSearching(false); }
-  }
   useEffect(() => {
     const name = initialKeyword || library?.game_name;
     if (name && !initialized.current) {
@@ -64,7 +38,6 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
       void search(name, true);
     }
   }, [initialKeyword, library?.game_name]);
-  useEffect(() => () => { sequence.current++; }, []);
   // New results take the focus, so the first one is a press away.
   useEffect(() => {
     if (results.length) list.current?.querySelector<HTMLElement>(".DialogButton:not(.Disabled)")?.focus();

@@ -13,6 +13,8 @@ export const isTableFile = (file: string): boolean => TABLE_FILE.test(file);
 export const isLaunchableFile = (file: string): boolean => LAUNCHABLE_FILE.test(file);
 export const isScriptFile = (file: string): boolean => /\.bat$/i.test(file);
 
+const withoutDots = (extensions: readonly string[]) => extensions.map(extension => extension.replace(/^\./, ""));
 /** The extensions the file picker offers, without their dots. */
-export const PICKER_EXTENSIONS: string[] =
-  [...files.program_extensions, ...files.table_extensions].map(extension => extension.replace(/^\./, ""));
+export const PICKER_EXTENSIONS: string[] = withoutDots([...files.program_extensions, ...files.table_extensions]);
+/** The same without tables. */
+export const PROGRAM_EXTENSIONS: string[] = withoutDots(files.program_extensions);

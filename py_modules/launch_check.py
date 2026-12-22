@@ -93,16 +93,24 @@ def _parent(pid: str, proc: Path) -> str:
         return ""
 
 
-def reaper_app(pid: str, proc: Path = PROC) -> str | None:
-    """The app ID of the Steam reaper above `pid`, "" for one without, None without a reaper."""
+def reaper(pid: str, proc: Path = PROC) -> str | None:
+    """The process ID of the Steam reaper above `pid`, or None."""
     for _ in range(64):
         if _read(pid, "comm", proc).strip() == b"reaper":
-            match = _REAPER_APP.search(_read(pid, "cmdline", proc).replace(b"\0", b" ").decode(errors="replace"))
-            return match.group(1) if match else ""
+            return pid
         pid = _parent(pid, proc)
         if not pid or pid in ("0", "1"):
             return None
     return None
+
+
+def reaper_app(pid: str, proc: Path = PROC) -> str | None:
+    """The app ID of the Steam reaper above `pid`, "" for one without, None without a reaper."""
+    found = reaper(pid, proc)
+    if found is None:
+        return None
+    match = _REAPER_APP.search(_read(found, "cmdline", proc).replace(b"\0", b" ").decode(errors="replace"))
+    return match.group(1) if match else ""
 
 
 def steam_launches(proc: Path = PROC) -> list[str]:
@@ -217,6 +225,12 @@ def watch(app_id: str, programs: list, tool: str = "", through_launcher: bool = 
         _watching.add(app_id)
     threading.Thread(target=_run, args=(app_id, programs, str(tool or ""), bool(through_launcher)), name=f"launch-check-{app_id}",
                      daemon=True).start()
+
+
+def busy() -> bool:
+    """Whether a check still waits to read the launch log."""
+    with _lock:
+        return bool(_watching)
 
 
 def stop():

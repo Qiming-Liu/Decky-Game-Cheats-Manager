@@ -128,7 +128,11 @@ def _game_pid(app_id: str, programs: list[str], proc: Path) -> int:
         # another Steam ID still runs under the reaper of the app that was launched.
         if not game_window._belongs(pid, markers, proc) and launch_check.reaper_app(pid, proc) != app_id:
             continue
-        head = next((word for word in game_window._command(int(pid), proc)[:4] if word.lower().endswith(".exe")), "")
+        words = game_window._command(int(pid), proc)[:4]
+        # Proton's own script names the game too, and outweighs a small game.
+        if any(game_window._base(word) == "proton" for word in words):
+            continue
+        head = next((word for word in words if word.lower().endswith(".exe")), "")
         name = game_window._base(head)
         if not name or name in names or name in game_window.NOT_THE_GAME or "cheatengine" in name.replace(" ", ""):
             continue

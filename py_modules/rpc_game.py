@@ -12,11 +12,12 @@ import game_environment
 import game_window
 import launch_check
 import plugin_settings
+import running_start
 import table_scan
 import table_trust
 import trainer_events
 import trainer_table
-from rpc_common import user_action
+from rpc_common import for_app, user_action
 
 
 class GameRpc:
@@ -65,6 +66,15 @@ class GameRpc:
         try:
             return {"success": True, **await asyncio.to_thread(trainer_events.status, app_id)}
         except OSError as error:
+            return {"success": False, "error": str(error)}
+
+    @user_action(lambda app_id, path: f'Start "{os.path.basename(path)}" beside the running game{for_app(app_id)}')
+    async def start_in_game(self, app_id: str, path: str):
+        """Starts a program beside a game that already runs (running_start.start)."""
+        try:
+            await asyncio.to_thread(running_start.start, app_id, path)
+            return {"success": True}
+        except (OSError, ValueError) as error:
             return {"success": False, "error": str(error)}
 
     async def get_game_environment(self, app_id: str, programs: list, exe: str = ""):

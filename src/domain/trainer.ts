@@ -44,6 +44,8 @@ export const originLabel = (origin: string) => ORIGIN_LABELS[origin] || "";
 
 /** The files of a trainer that can start beside the game: programs, scripts and tables. */
 export const launchableFiles = (trainer: Pick<LocalTrainer, "files">) => trainer.files.filter(isLaunchableFile);
+/** The same without tables: what can start without Cheat Engine. */
+export const programFiles = (trainer: Pick<LocalTrainer, "files">) => launchableFiles(trainer).filter(file => !isTableFile(file));
 /** True when the trainer holds a table and nothing else to start. */
 export const tableOnly = (trainer: Pick<LocalTrainer, "files">) => {
   const files = launchableFiles(trainer);

@@ -31,6 +31,9 @@
  * its window and a few seconds more. The game then starts once the trainer
  * already waits for it.
  *
+ * With GCM_GAME_RUNNING set (py_modules/running_start.py) the game runs already:
+ * it is never held, and nothing goes to .gcm-events.log.
+ *
  * Before a trainer starts, FLiNG records of game processes left by trainers
  * that wineserver closed are emptied (see clear_stale_trainer_records).
  *
@@ -61,6 +64,7 @@
 #define CE_CONTEXT_NAME L".gcm-ce-context.dll"
 #define CE_PATH_VARIABLE L"GCM_CE_PATH"
 #define CE_TABLE_VARIABLE L"GCM_CE_TABLE"
+#define GAME_RUNNING_VARIABLE L"GCM_GAME_RUNNING"
 #define HOOK_ATTEMPTS 5
 /* The plugin empties the log after reading it; this only bounds a log nobody reads. */
 #define LOG_LIMIT (256 * 1024)
@@ -85,6 +89,8 @@ typedef BOOL(WINAPI *is_wow64_process2)(HANDLE, USHORT *, USHORT *);
 
 static WCHAR log_path[MAX_PATH + 32];
 static WCHAR events_path[MAX_PATH + 32];
+/* The program joins a game that runs already; its watcher inherits the variable. */
+static BOOL game_running;
 
 /* `path` becomes the file `name` beside this program, or empty. */
 static void beside_self(WCHAR *path, const WCHAR *name)
@@ -102,7 +108,8 @@ static void beside_self(WCHAR *path, const WCHAR *name)
 static void init_log(void)
 {
     beside_self(log_path, LOG_NAME);
-    beside_self(events_path, EVENTS_NAME);
+    game_running = GetEnvironmentVariableW(GAME_RUNNING_VARIABLE, NULL, 0) != 0;
+    if (!game_running) beside_self(events_path, EVENTS_NAME);
 }
 
 /* Appends UTF-16 text as UTF-8; a file over LOG_LIMIT starts again. Failures are ignored. */
@@ -809,7 +816,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     const WCHAR *name = file_name(path);
     HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     int held = 0;
-    if (process && file_has_text(path, HOLD_TEXT)) held = hold_game(process, pid, name);
+    if (process && !game_running && file_has_text(path, HOLD_TEXT)) held = hold_game(process, pid, name);
     if (!process) {
         log_line(L"cannot follow %ls (pid %lu): error %lu", name, pid, GetLastError());
         event(L"unwatched", pid, name, L"%lu", GetLastError());

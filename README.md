@@ -21,7 +21,9 @@ not GitHub's **Source code (zip)**.
 
 The Quick Access panel shows how to open a game's page, links to **Advanced settings**
 and **About**, and the downloads in progress. While a game runs with a Cheat Table, it
-shows that table's switches instead (see [Cheat Tables](#cheat-tables)).
+shows that table's switches instead (see [Cheat Tables](#cheat-tables)). While any game
+runs with Proton, you can also search for a trainer or choose an `.exe` or `.bat` file
+there and start it right away; the launch options stay as they are.
 
 Trainers are stored in `~/DeckyGCM/`. A library an earlier version kept in another folder is
 moved there, and the launch options of every game that uses it are updated.

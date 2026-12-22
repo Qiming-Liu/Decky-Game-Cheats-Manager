@@ -38,6 +38,9 @@ export interface TrainerStatus {
   reapers?: string[];
 }
 
+/** Starts a program beside a game that already runs. */
+export const startInGame = callable<[app_id: string, path: string], { success: boolean; error?: string }>("start_in_game");
+
 /** Facts about what a game runs on (py_modules/game_environment.py); the panel words what they mean as hints. */
 export interface GamePrelaunch {
   /** A program in the game's folder is a .NET Framework program. */

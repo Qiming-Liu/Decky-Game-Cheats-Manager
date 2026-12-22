@@ -11,6 +11,8 @@ let request = 0;
 let completed = "";
 // Finished tasks the user closed. The backend keeps them until the plugin reloads.
 const dismissed = new Set<string>();
+/** Finished downloads that were used already: chosen on the game's page, or started beside the running game. */
+export const usedDownloads = new Set<string>();
 const listeners = new Set<() => void>();
 const publish = (next: DownloadJob[]) => {
   jobs = next.filter((job) => !dismissed.has(job.id));

@@ -296,5 +296,12 @@
   "hintOldWow64": "32-bit game in old WoW64 · if the trainer finds no address, try adding PROTON_USE_WOW64=1 to the launch options",
   "hintBrokenMono": "This Proton ships Wine Mono 11.2.0 · .NET trainers may not open their window; another Proton version may help",
   "hintUntracked": "Steam does not see this shortcut's game as running · the Steam button may not switch between the game and its trainer",
-  "panelNeedsDotnet": "May need Microsoft .NET"
+  "panelNeedsDotnet": "May need Microsoft .NET",
+  "runningNow": "Running",
+  "startBeside": "Start beside the game",
+  "startFile": "Choose a file to start",
+  "startNow": "Start",
+  "downloadAndStart": "Download and start",
+  "gameNotReady": "No game running with Proton was found. Try again once you are in the game.",
+  "startFailed": "It could not be started. Please try again."
 }
