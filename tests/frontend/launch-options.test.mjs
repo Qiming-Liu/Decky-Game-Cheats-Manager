@@ -381,7 +381,7 @@ test("launch options written for an earlier trainer folder follow the library to
   const home = "/home/deck", script = "/home/deck/DeckyGCM/.gcm.bat", old = "/run/media/deck/SD/GCM";
   const launcher = { path: script, legacy: ["/home/deck/homebrew/settings/DeckyGCM/launch.bat", `${old}/.gcm.bat`], home };
   const locate = async paths => paths.map(path => path.replace(old, "/home/deck/DeckyGCM"));
-  const written = (from, programs, engine) => setTrainerCommand("MANGOHUD=1 %command% -windowed", launcherCommand(from, programs, engine), undefined, { home });
+  const written = (from, programs, engine) => setTrainerCommand("MANGOHUD=1 %command% -windowed", launcherCommand(from, programs, engine), [], { home });
   const table = await followLibrary(written(`${old}/.gcm.bat`, [`${old}/G (42)/T/a b.exe`, `${old}/G (42)/T/t.ct`], `${old}/CE/Cheat Engine.exe`), launcher, locate);
   const command = trainerCommand(table, home);
   assert.deepEqual([...launcherPrograms(command, script)], ["/home/deck/DeckyGCM/G (42)/T/a b.exe", "/home/deck/DeckyGCM/G (42)/T/t.ct"]);
