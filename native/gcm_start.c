@@ -728,10 +728,11 @@ static int hold_game(HANDLE trainer, DWORD pid, const WCHAR *name)
  * are followed in its place.
  *
  * A program that ends later may have started itself again: a FLiNG trainer
- * stuck on an error does that when its game exits. That copy is not a system
- * process and would keep the game running in Steam, so with `restart` only a
- * child running the same program is taken, and it is made a system process
- * like the first one.
+ * stuck on an error does that when its game exits. With `restart` only a child
+ * running the same program is taken.
+ *
+ * Neither is a system process by itself and would keep the game running in
+ * Steam, so both are made one like the first program.
  */
 static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
 {
@@ -743,20 +744,20 @@ static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
     for (BOOL more = Process32FirstW(snapshot, &entry); more && followed < 4; more = Process32NextW(snapshot, &entry)) {
         if (entry.th32ParentProcessID != pid || entry.th32ProcessID == GetCurrentProcessId()) continue;
         if (restart && lstrcmpiW(entry.szExeFile, name) != 0) continue;
-        DWORD access = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | (restart ? PROCESS_SET_INFORMATION : 0);
-        HANDLE child = OpenProcess(access, FALSE, entry.th32ProcessID);
+        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, FALSE,
+                                   entry.th32ProcessID);
         if (!child) continue;
         WCHAR image[MAX_PATH];
         DWORD size = ARRAYSIZE(image);
         if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT && !wine_program(child)
             && QueryFullProcessImageNameW(child, 0, image, &size)) {
+            const WCHAR *system = make_system(child) == 0 ? L"yes" : L"failed";
             if (restart) {
-                LONG status = make_system(child);
                 log_line(L"%ls (pid %lu) started itself again as pid %lu (system process: %ls)", name, pid,
-                         entry.th32ProcessID, status == 0 ? L"yes" : L"failed");
+                         entry.th32ProcessID, system);
             } else {
-                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile,
-                         entry.th32ProcessID);
+                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu, system process: %ls)", name, pid,
+                         entry.szExeFile, entry.th32ProcessID, system);
             }
             event(L"handoff", pid, name, L"%lu %ls", entry.th32ProcessID, entry.szExeFile);
             /* A copy is not watched: the watcher would hold the next game for it again. */
@@ -899,6 +900,21 @@ static void prefer_software_wpf(void)
     RegCloseKey(key);
 }
 
+/* The bridge in Cheat Engine opens the table by the path in GCM_TABLE, read as
+ * ANSI. The script's short path keeps a long file name as it is, which is lost
+ * outside the system's code page, so the file's own 8.3 name is used instead. */
+static void shorten_table(void)
+{
+    WCHAR table[MAX_PATH], shorter[MAX_PATH];
+    if (!environment_path(L"GCM_TABLE", table)) return;
+    const WCHAR *c = table;
+    while (*c && *c < 128) c++;
+    if (!*c) return;
+    DWORD length = GetShortPathNameW(table, shorter, ARRAYSIZE(shorter));
+    if (length && length < ARRAYSIZE(shorter)) SetEnvironmentVariableW(L"GCM_TABLE", shorter);
+    else log_line(L"no short name for %ls: error %lu", table, GetLastError());
+}
+
 int main(void)
 {
     init_log();
@@ -935,6 +951,7 @@ int main(void)
         /* Inherited by Cheat Engine, and from it by the starter it runs for --ce-i386. */
         SetEnvironmentVariableW(CE_PATH_VARIABLE, path);
         SetEnvironmentVariableW(CE_TABLE_VARIABLE, argument);
+        shorten_table();
     }
     /* The bridge restarts a 32-bit game's Cheat Engine as cheatengine-i386.exe:
      * that build keeps its own path, and the 64-bit context adapter is not for it. */

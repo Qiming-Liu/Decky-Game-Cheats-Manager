@@ -232,6 +232,16 @@ test("launcher commands pass programs in order as Windows paths and read back", 
   }
 });
 
+test("a program whose path cmd would split has a space before it, and reads back without", () => {
+  const { launcherCommand, launcherPrograms, launcherCheatEngine } = loadDomain();
+  const script = "/lib/.gcm.bat";
+  const programs = ["/lib/A&B/x,y.exe", "/games/M=N/o^p.exe", "/lib/ first/a.exe", "/lib/Tom & Jerry/T&J.exe", "/lib/plain.exe"];
+  const written = launcherCommand(script, [...programs, "/lib/t;1.ct"], "/lib/CE&7/Cheat Engine.exe");
+  assert.equal(written, `${script} --ce 'CE&7\\Cheat Engine.exe' ' A&B\\x,y.exe' ' Z:\\games\\M=N\\o^p.exe' '  first\\a.exe' 'Tom & Jerry\\T&J.exe' plain.exe ' t;1.ct'`);
+  assert.deepEqual([...launcherPrograms(written, script)], [...programs, "/lib/t;1.ct"]);
+  assert.equal(launcherCheatEngine(written, script), "/lib/CE&7/Cheat Engine.exe");
+});
+
 test("a command path matches whether written with ~, $HOME or the home directory itself", () => {
   const { setOptionEnabled, isOptionEnabled, unrecognized, LaunchOptions } = loadDomain();
   const context = { home: "/home/deck" };

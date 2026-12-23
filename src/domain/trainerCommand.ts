@@ -35,6 +35,11 @@ const windowsPath = (path: string) => `Z:${path.split("/").join("\\")}`;
 // argument, and backslashes would read as folder separators.
 const passable = (path: string) => path.startsWith("/") && !/[\x00-\x1f:%"\\]/.test(path);
 
+// Wine quotes an argument only for a space in it; without quotes, cmd reads
+// these as syntax. The launcher script takes the space in front off again.
+const padded = (argument: string) =>
+  argument.startsWith(" ") || (/[&,;=^|<>()@]/.test(argument) && !/\s/.test(argument)) ? ` ${argument}` : argument;
+
 const CHEAT_ENGINE_FLAG = "--ce";
 /** A Cheat Engine table, which the launcher opens through Cheat Engine. */
 export const isTable = isTableFile;
@@ -52,8 +57,8 @@ export function launcherCommand(script: string, programs: string[], cheatEngine 
   if (tables && !cheatEngine) throw new Error("cheat_engine_missing");
   if (tables && !passable(cheatEngine)) throw new Error("Choose a valid absolute Linux program path without special characters.");
   const root = folderOf(script);
-  const argument = (program: string) => within(program, root)
-    ? canonical(program).slice(canonical(root).length + 1).split("/").join("\\") : windowsPath(program);
+  const argument = (program: string) => padded(within(program, root)
+    ? canonical(program).slice(canonical(root).length + 1).split("/").join("\\") : windowsPath(program));
   const engine = tables ? [CHEAT_ENGINE_FLAG, argument(cheatEngine)] : [];
   return [script, ...engine, ...programs.map(argument)].map(renderWord).join(" ");
 }
@@ -65,8 +70,11 @@ function launcherArguments(command: string | undefined, scripts: string[]): { en
   const script = scripts.find(item => item && canonical(item) === canonical(words[0]!));
   if (!script) return undefined;
   const root = folderOf(script);
-  const path = (word: string) => /^Z:\\/i.test(word)
-    ? word.slice(2).split("\\").join("/") : `${root}/${word.split("\\").join("/")}`;
+  const path = (argument: string) => {
+    const word = argument.replace(/^ /, "");
+    return /^Z:\\/i.test(word)
+      ? word.slice(2).split("\\").join("/") : `${root}/${word.split("\\").join("/")}`;
+  };
   const rest = words.slice(1) as string[];
   return rest[0] === CHEAT_ENGINE_FLAG
     ? { engine: rest[1] === undefined ? "" : path(rest[1]), programs: rest.slice(2).map(path) }

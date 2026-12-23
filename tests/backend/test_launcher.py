@@ -53,14 +53,31 @@ class LauncherTest(unittest.TestCase):
         self.assertFalse(self.library.exists())
 
     def test_relative_programs_start_from_the_script_folder(self):
-        self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n', self.read())
+        self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%GCM_PROGRAM_NAME%"\r\n', self.read())
+
+    def test_the_space_before_an_argument_is_taken_off(self):
+        text = self.read()
+        for name, argument in (("GCM_PROGRAM", 1), ("GCM_CE", 2)):
+            self.assertIn(f'set "{name}=%~{argument}"\r\nif "%{name}:~0,1%"==" " set "{name}=%{name}:~1%"\r\n'
+                          f'set "{name}_NAME=%{name}%"\r\n', text)
+
+    def test_nothing_starts_once_the_plugin_is_uninstalled(self):
+        with patch.object(launcher, "PLUGIN_FILE", "/home/deck/homebrew/plugins/DeckyGCM/plugin.json"):
+            plugins = "Z:\\home\\deck\\homebrew\\plugins"
+            text = self.read()
+            line = f'if exist "{plugins}\\*" if not exist "{plugins}\\DeckyGCM\\plugin.json" goto :eof\r\n'
+            self.assertIn(line, text)
+            self.assertLess(text.index(line), text.index("launcher: started"))
+        # A path the ASCII script cannot name leaves the check out.
+        with patch.object(launcher, "PLUGIN_FILE", "/home/\u7528\u6237/plugins/DeckyGCM/plugin.json"):
+            self.assertNotIn("plugin.json", self.read())
 
     def test_script_follows_the_shared_settings(self):
         text = self.read()
         self.assertIn('start "" /d "%GCM_FOLDER%" "%GCM_PROGRAM%"\r\ngoto started\r\n', text)
         self.assertIn(':started\r\ngoto :eof', text)
         # Tables are handed to Cheat Engine, named by the --ce pair before the programs.
-        self.assertIn('if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"\r\n', text)
+        self.assertIn('if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%GCM_CE_NAME%"\r\n', text)
         self.assertIn('if /i "%GCM_TYPE%"==".ct" goto table\r\n', text)
         self.assertIn(f'if not exist "%GCM_CE_DIR%{cheat_engine.MANAGED_MARKER}" goto started\r\n', text)
         # Cheat Engine is told the table, and where to log, by ASCII short paths.
@@ -107,8 +124,8 @@ class LauncherTest(unittest.TestCase):
         self.assertIn(f'set "GCM_HOME={alias}"\r\n', text)
         # Cheat Engine starts through it, and everything Lua opens goes through it:
         # the bridge folder, the starter, the log, a library table.
-        self.assertIn('if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%~2"\r\n'
-                      'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"\r\n', text)
+        self.assertIn('if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%GCM_CE_NAME%"\r\n'
+                      'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%GCM_CE_NAME%"\r\n', text)
         self.assertIn('if defined GCM_HOME set "GCM_RUNTIME=%GCM_HOME%.gcm-runtime"\r\n', text)
         self.assertIn('if defined GCM_HOME set "GCM_STARTER=%GCM_HOME%.gcm-start.exe"\r\n', text)
         self.assertIn('if defined GCM_PROGRAM_HOME for %%i in ("%GCM_PROGRAM_HOME%") do set "GCM_TABLE=%%~si"', text)

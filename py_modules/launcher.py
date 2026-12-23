@@ -24,6 +24,13 @@ by hand.
 A `--ce <path>` pair before the programs names Cheat Engine, written like a
 program; tables (.ct, .cetrainer) are opened through it instead of started
 directly, by the starter as well, so Cheat Engine closes with the game too.
+
+Wine quotes an argument only for a space in it, and cmd reads characters such
+as `&` and `,` in one without quotes as syntax. The plugin puts a space before
+such a program (trainerCommand.ts), which the script takes off again.
+
+Launch options stay behind when the plugin is uninstalled, so the script starts
+nothing once the plugin's own folder is gone.
 """
 from __future__ import annotations
 
@@ -53,6 +60,8 @@ LEGACY_STARTER_NAME = "gcm-start.exe"
 STARTER = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-start.exe")
 PIPE_WAIT = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-pipewait.dll")
 CE_CONTEXT = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "gcm-ce-context.dll")
+# There while the plugin is installed.
+PLUGIN_FILE = os.path.join(decky.DECKY_PLUGIN_DIR, "plugin.json")
 # A link to a library whose path has no ASCII form for Cheat Engine (see _alias).
 ALIAS = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "library")
 _lock = threading.Lock()
@@ -60,6 +69,23 @@ _lock = threading.Lock()
 
 # Cheat Engine follows Steam: Chinese for either Chinese, English for every other language.
 CHINESE = {"schinese", "tchinese"}
+
+
+def _installed_check() -> list[str]:
+    """Ends the script when the plugin is no longer installed.
+
+    Only when the folder Decky keeps plugins in is seen: a game's container may
+    not show it, and the trainers must start there all the same."""
+    file = _windows(PLUGIN_FILE)
+    if not file.isascii() or any(char in file for char in '%"'):
+        return []
+    plugins = file.rsplit("\\", 2)[0]
+    return [f'if exist "{plugins}\\*" if not exist "{file}" goto :eof']
+
+
+def _without_space(name: str) -> str:
+    """Takes off the space the plugin puts before some arguments."""
+    return f'if "%{name}:~0,1%"==" " set "{name}=%{name}:~1%"'
 
 
 def _render(settings: dict, language: str = "", alias: str = "") -> str:
@@ -70,6 +96,7 @@ def _render(settings: dict, language: str = "", alias: str = "") -> str:
         return f'echo %date% %time% launcher: {text}>>"%~dp0{LOG_NAME}"'
     lines = ["@echo off", "rem Written by DeckyGCM. Starts the programs named after it, in order.",
              "rem A program without a drive letter is relative to this folder.",
+             *_installed_check(),
              f'set "GCM_START=%~dp0{STARTER_NAME}"', f'set "GCM_HOME={alias}"', log("started")]
     delay = settings["launch_delay"]
     if delay:
@@ -77,17 +104,19 @@ def _render(settings: dict, language: str = "", alias: str = "") -> str:
         lines.append(f"ping -n {delay + 1} 127.0.0.1 >nul")
     lines += [":next", 'if "%~1"=="" goto :eof',
               'if not "%~1"=="--ce" goto program',
-              'set "GCM_CE=%~2"',
+              'set "GCM_CE=%~2"', _without_space("GCM_CE"),
+              'set "GCM_CE_NAME=%GCM_CE%"',
               # Cheat Engine opens its own autorun scripts by ANSI paths too: one
               # in the library starts through the alias when there is one.
-              'if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%~2"',
-              'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"',
+              'if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%GCM_CE_NAME%"',
+              'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%GCM_CE_NAME%"',
               'for %%i in ("%GCM_CE%") do set "GCM_CE_DIR=%%~dpi"',
               "shift", "shift", "goto next",
-              ":program", 'set "GCM_PROGRAM=%~1"',
+              ":program", 'set "GCM_PROGRAM=%~1"', _without_space("GCM_PROGRAM"),
+              'set "GCM_PROGRAM_NAME=%GCM_PROGRAM%"',
               'set "GCM_PROGRAM_HOME="',
-              'if defined GCM_HOME if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM_HOME=%GCM_HOME%%~1"',
-              'if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"',
+              'if defined GCM_HOME if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM_HOME=%GCM_HOME%%GCM_PROGRAM_NAME%"',
+              'if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%GCM_PROGRAM_NAME%"',
               'for %%i in ("%GCM_PROGRAM%") do set "GCM_FOLDER=%%~dpi"',
               'for %%i in ("%GCM_PROGRAM%") do set "GCM_TYPE=%%~xi"',
               'if not exist "%GCM_PROGRAM%" ' + log('missing "%GCM_PROGRAM%"'),
