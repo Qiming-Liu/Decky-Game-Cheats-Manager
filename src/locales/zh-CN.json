@@ -5,6 +5,7 @@
   "loading": "加载中…",
   "libraryConflict": "修改器文件夹里已有同名文件。",
   "libraryMoved": "修改器已搬回 ~/DeckyGCM，更新了 {count} 个游戏的启动项。",
+  "downloadChosen": "已下载并选用：{name}",
   "libraryMoveFailed": "有修改器没能搬回 ~/DeckyGCM，下次启动会再试。",
   "catalog": "数据库",
   "catalogReady": "就绪",

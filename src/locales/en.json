@@ -5,6 +5,7 @@
   "loading": "Loading…",
   "libraryConflict": "Files with the same names already exist in the trainer folder.",
   "libraryMoved": "Trainers are back in ~/DeckyGCM. Launch options updated for {count} games.",
+  "downloadChosen": "Downloaded and selected: {name}",
   "libraryMoveFailed": "Could not move all trainers back to ~/DeckyGCM. Trying again at the next start.",
   "catalog": "Database",
   "catalogReady": "Ready",

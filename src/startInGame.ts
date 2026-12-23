@@ -1,9 +1,8 @@
-import timing from "./data/timing.json";
 import { useSyncExternalStore } from "react";
 import { programFiles } from "./domain/trainer";
-import { trackDownload, usedDownloads } from "./hooks/useDownloads";
+import { downloadEnd, trackDownload, usedDownloads } from "./hooks/useDownloads";
 import {
-  type DownloadJob, downloadTrainer, getDownloads, getLibrary, type LocalTrainer, logFrontend, startInGame, type TrainerResult, trainerExecutable,
+  type DownloadJob, downloadTrainer, getLibrary, type LocalTrainer, logFrontend, startInGame, type TrainerResult, trainerExecutable,
 } from "./utils/backend";
 
 /** The running game a program starts beside. */
@@ -52,20 +51,9 @@ export async function downloadAndStart(game: Game, directory: string, trainer: T
   } catch (error) { publish({ appId: game.appId, starting: false, error: reason(error) }); }
 }
 
-async function finished(id: string): Promise<DownloadJob | undefined> {
-  for (;;) {
-    // A backend that does not answer is asked again; one that no longer knows the job ends the wait.
-    const jobs = await getDownloads().catch(() => undefined);
-    const job = jobs?.find(item => item.id === id);
-    if (jobs && (!job || job.state === "cancelled")) return undefined;
-    if (job?.state === "done" || job?.state === "error") return job;
-    await new Promise(resolve => window.setTimeout(resolve, timing.downloads_poll_ms));
-  }
-}
-
 async function startWhenDone(game: Game, begun: DownloadJob) {
   try {
-    const job = await finished(begun.id);
+    const job = await downloadEnd(begun.id);
     if (!job) return;
     if (job.state === "error") throw new Error(job.error || "unknownError");
     const library = await getLibrary(game.appId, game.name);

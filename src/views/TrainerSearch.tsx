@@ -9,6 +9,7 @@ import { trackDownload, useDownloads } from "../hooks/useDownloads";
 import { downloadCheatEngine, useCheatEngine } from "../hooks/useCheatEngine";
 import { useTrainerSearch } from "../hooks/useTrainerSearch";
 import { databaseDate } from "../domain/search";
+import { chooseWhenDone } from "../chooseDownload";
 import { activeVersion, downloadedVersion, originLabel, unreadDownloads } from "../domain/trainer";
 import { isActiveJob, jobPercent } from "../domain/trainerList";
 import { Button, colors, jobStateLabel, Progress, Row, Status } from "./shell";
@@ -26,7 +27,7 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
   useEffect(() => { if (!libraryLoading) done().forEach(id => read.add(id)); }, [libraryLoading]);
   const unread = libraryLoading ? unreadDownloads(jobs, appId, read) : [];
   const [keyword, setKeyword] = useState(initialKeyword);
-  const { results, message, setMessage, searching, searched, database, search } = useTrainerSearch(library?.game_name);
+  const { results, message, setMessage, searching, searched, database, search } = useTrainerSearch(appId, initialKeyword, library?.game_name);
   const [starting, setStarting] = useState(new Set<string>());
   const list = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
@@ -67,6 +68,7 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
         throw new Error(response.error || "Could not start download.");
       }
       trackDownload(response.job);
+      void chooseWhenDone(response.job.id, appId, library?.game_name || initialKeyword);
     } catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
     finally { setStarting(previous => { const next = new Set(previous); next.delete(trainer.id); return next; }); }
   }

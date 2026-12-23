@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 import threading
@@ -49,7 +50,8 @@ class DownloadsTest(LibraryCase):
             # A game's download is not cancelled without naming the game.
             with self.assertRaises(ValueError):
                 trainer_download.cancel("cancel", "")
-            self.assertEqual(trainer_download.cancel("cancel", "42")["state"], "downloading")
+            # Shown as cancelled at once, not when the worker next looks.
+            self.assertEqual(trainer_download.cancel("cancel", "42")["state"], "cancelled")
             self.assertTrue(token.is_set())
         finally:
             trainer_download.manager._cancel.pop("cancel", None)
@@ -91,6 +93,35 @@ class DownloadsTest(LibraryCase):
         self.assertEqual(job["state"], "cancelled")
         self.assertIsNone(job["path"])
         self.assertEqual(list(self.library.iterdir()), [])
+
+    def test_a_waiting_download_is_cancelled_at_once_and_stays_cancelled(self):
+        release, begun = threading.Event(), []
+
+        def download(url, directory, callback):
+            begun.append(url)
+            release.wait(5)
+            raise OSError("server gone")
+
+        async def run():
+            slots = trainer_download._DATA["max_concurrent"]
+            jobs = [await trainer_download.start({"id": f"slot-{n}", "trainer_name": "Test", "url": f"u{n}"}, app_id="42")
+                    for n in range(slots + 1)]
+            try:
+                while len(begun) < slots:
+                    await asyncio.sleep(0.01)
+                # One that waits for a slot, and one whose server does not answer.
+                for job in (jobs[-1], jobs[0]):
+                    self.assertEqual(trainer_download.cancel(job["id"], "42")["state"], "cancelled")
+            finally:
+                release.set()
+            await trainer_download.manager.wait_idle()
+            return {job["id"]: job["state"] for job in trainer_download.jobs()}, jobs
+
+        with patch("trainer_download.data_source.get_signed_download_url", side_effect=lambda url: url), \
+                patch("trainer_download.http_download.download", side_effect=download):
+            states, jobs = asyncio.run(run())
+        self.assertEqual((states[jobs[-1]["id"]], states[jobs[0]["id"]]), ("cancelled", "cancelled"))
+        self.assertNotIn(f"u{len(jobs) - 1}", begun)
 
     def test_download_extracts_and_records_game_after_restart(self):
         job = self._install()
@@ -251,6 +282,19 @@ class DownloadsTest(LibraryCase):
             with patch("main.trainer_download.start", return_value={"id": "job"}):
                 return await plugin.download_trainer(first["results"][0]["id"], "1245620")
         self.assertTrue(asyncio.run(run())["success"])
+
+    def test_a_games_steam_id_finds_it_under_the_names_the_catalog_uses(self):
+        translations = [{"en_US": "Elden Ring", "zh_CN": "\u827e\u5c14\u767b\u6cd5\u73af", "steam_id": 1245620},
+                        {"en_US": "Black Myth: Wukong", "zh_CN": "\u9ed1\u795e\u8bdd\uff1a\u609f\u7a7a"}]
+        (Path(trainer_db.DATABASE_PATH) / "translations.json").write_text(json.dumps(translations), encoding="utf-8")
+        plugin = main.Plugin()
+        found = asyncio.run(plugin.search_trainers("\u8001\u5934\u73af", "zh", "1245620"))
+        self.assertEqual(found["names"], ["Elden Ring"])
+        self.assertIn("Elden Ring", {trainer["game_name"] for trainer in found["results"]})
+        self.assertEqual(len({trainer["id"] for trainer in found["results"]}), len(found["results"]))
+        # What the player types is searched as it is; an unknown ID changes nothing.
+        for app_id in ("", "42", "x"):
+            self.assertEqual(asyncio.run(plugin.search_trainers("\u8001\u5934\u73af", "zh", app_id))["results"], [])
 
     def test_concurrent_versions_install_separately_and_same_version_joins(self):
         trainer = {"id": "versions", "trainer_name": "Trainer", "url": "same/url", "version": "1"}

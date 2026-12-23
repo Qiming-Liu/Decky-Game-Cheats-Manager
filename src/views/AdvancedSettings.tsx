@@ -1,4 +1,4 @@
-import { isActiveJob } from "../domain/trainerList";
+import { engineDownload, isActiveJob, jobPercent } from "../domain/trainerList";
 import timing from "../data/timing.json";
 import { Dropdown, Focusable, Toggle } from "@decky/ui";
 import { ReactNode, useEffect, useState } from "react";
@@ -50,7 +50,8 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
   const settings = useSettings();
   const engine = useCheatEngine();
   // Cheat Engine downloads belong to no game: they are the jobs without one.
-  const engineJob = useDownloads().find(job => !job.app_ids.length && isActiveJob(job));
+  const engineJob = engineDownload(useDownloads());
+  const engineActive = Boolean(engineJob && isActiveJob(engineJob));
   const [directory, setDirectory] = useState("");
   const [database, setDatabase] = useState<DatabaseState>();
   const [busy, setBusy] = useState(false);
@@ -78,8 +79,8 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
     const job = await downloadCheatEngine(reinstall);
     if (job) trackDownload(job);
   });
-  const percent = engineJob ? engineJob.state === "extracting" ? 100 : engineJob.total ? Math.floor(engineJob.downloaded / engineJob.total * 100) : 0 : 0;
-  const engineDescription = engineJob ? <span style={{ color: colors.accentText }}>{jobStateLabel(t, engineJob, percent)}</span>
+  const engineDescription = engineJob ? <span style={{ color: engineActive ? colors.accentText : colors.warning }}>
+      {jobStateLabel(t, engineJob, jobPercent(engineJob))}{!engineActive && engineJob.error ? ` · ${errorMessage(engineJob.error, t)}` : ""}</span>
     : !engine ? t.loading
     : engine.installed ? <span style={mono}>{engine.folder}</span>
     : t.ceSharedHint;
@@ -128,10 +129,10 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
             {dot(engine?.installed ? "#59bf40" : colors.dim)}{engine?.installed ? t.ceInstalled(engine.version) : t.ceNotInstalled}</span>}>
           {engine?.installed
             ? <>
-              <Button style={smallButton} disabled={busy || Boolean(engineJob)} onClick={() => { void downloadEngine(true); }}>{t.ceReinstall}</Button>
+              <Button style={smallButton} disabled={busy || engineActive} onClick={() => { void downloadEngine(true); }}>{t.ceReinstall}</Button>
               <IconButton tone="danger" label={t.delete} disabled={busy} onClick={() => { void run(() => changeCheatEngine("delete")); }}><TrashIcon /></IconButton>
             </>
-            : <Button style={smallButton} disabled={busy || Boolean(engineJob)} onClick={() => { void downloadEngine(); }}>{t.download}</Button>}
+            : <Button style={smallButton} disabled={busy || engineActive} onClick={() => { void downloadEngine(); }}>{t.download}</Button>}
         </Row>
         <Row dense title={t.autoAttach} description={t.autoAttachHint}>
           <Toggle value={Boolean(settings?.auto_attach)} disabled={busy || !settings} onChange={value => change({ auto_attach: value })} />

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  getLauncher, getProtonLogOwned, Launcher, LocalTrainer, logFrontend, logUserAction, setProtonLogOwned, trainerExecutable,
+  CheatEngineStatus, getLauncher, getProtonLogOwned, getSettings, Launcher, LibraryResponse, LocalTrainer, logFrontend, logUserAction,
+  PluginSettings, setProtonLogOwned, trainerExecutable,
 } from "../utils/backend";
 import { fileName } from "../domain/paths";
+import { readLaunchOptions } from "../domain/steam";
 import {
   effectiveSelection, engineState as readEngineState, selectedProgram, selectionIndex, sharedFolders, withoutProgram, withoutTrainer, withProgram,
 } from "../domain/selection";
@@ -10,8 +12,64 @@ import {
   isTable, launcherCheatEngine, launcherCommand, launcherPrograms, runsLauncher, samePath, setProtonLog, setTrainerCommand, trainerCommand,
 } from "../domain/trainerCommand";
 import { readCheatEngine, useCheatEngine } from "./useCheatEngine";
-import { useLaunchOptions } from "./useLaunchOptions";
+import { editLaunchOptions, useLaunchOptions } from "./useLaunchOptions";
 import { useSettings } from "./useSettings";
+
+interface Writer {
+  launcher?: Launcher; settings?: PluginSettings; engine?: CheatEngineStatus; libraries: string[];
+  update: (edit: (current: string) => string, action: string) => Promise<void>;
+}
+
+/**
+ * Writes the programs a game starts into its launch options. Tables open
+ * through Cheat Engine, whose folder the game must see as well.
+ */
+async function writeSelection(appId: string, programs: string[], action: string, { launcher, settings, engine, libraries, update }: Writer) {
+  const script = launcher?.path;
+  let cheatEngine = "";
+  let missing = script === undefined || launcher === undefined ? "optionsNotLoaded" : "";
+  if (!missing && programs.some(isTable)) {
+    // The status is read now if it has not arrived yet; programs never wait for it.
+    try { cheatEngine = (engine ?? await readCheatEngine()).path; }
+    catch (error) { logUserAction(`${action} for app ${appId}`, error); throw error; }
+    if (!cheatEngine) missing = "cheat_engine_missing";
+  }
+  if (script === undefined || launcher === undefined || missing) {
+    const error = new Error(missing);
+    logUserAction(`${action} for app ${appId}`, error);
+    throw error;
+  }
+  const owner = { script, scripts: launcher.legacy, libraries: libraries.filter(Boolean), home: launcher.home };
+  // Proton's log goes with the trainers while the setting is on, and leaves with them.
+  const log = Boolean(settings?.proton_log) && programs.length > 0;
+  const owned = await getProtonLogOwned(appId).catch(() => false);
+  let owns = owned;
+  await update(current => {
+    const written = programs.length
+      ? setTrainerCommand(current, launcherCommand(script, programs, cheatEngine), sharedFolders(script, cheatEngine, programs), owner)
+      : setTrainerCommand(current, undefined, undefined, owner);
+    const result = setProtonLog(written, log, owned);
+    owns = result.owned;
+    return result.value;
+  }, action);
+  if (owns !== owned) {
+    await setProtonLogOwned(appId, owns).catch(error => logFrontend("error", `Recording PROTON_LOG of app ${appId} failed`, error));
+  }
+}
+
+/** Adds a program of a trainer in the library to a game whose page is not open. */
+export async function selectOutsidePage(appId: string, library: LibraryResponse, trainer: LocalTrainer, filename: string) {
+  const directory = library.directory || "";
+  const [launcher, settings, options, path] = await Promise.all([
+    getLauncher(), getSettings(), readLaunchOptions(appId),
+    trainerExecutable({ appId, directory, entryId: trainer.id, filename }),
+  ]);
+  const selected = launcherPrograms(trainerCommand(options, launcher.home), launcher.path, ...launcher.legacy);
+  await writeSelection(appId, withProgram(selected, path, settings.allow_multiple), `Select trainer "${trainer.name}" (${filename})`, {
+    launcher, settings, libraries: [directory, library.real_directory || ""],
+    update: (edit, action) => editLaunchOptions(appId, edit, action),
+  });
+}
 
 /**
  * The trainers a game starts, read from its launch options: the shared
@@ -54,41 +112,9 @@ export function useTrainerLaunch(appId: string, directory: string, realDirectory
   const written = launcher === undefined ? "" : launcherCheatEngine(command, launcher.path, ...launcher.legacy);
   const engineState = readEngineState(selected, engine, engine !== undefined && samePath(engine.path, written));
 
-  /**
-   * Writes the selection; `action` is what the user did, for the log. Tables
-   * open through Cheat Engine, whose folder the game must see as well.
-   */
-  async function save(programs: string[], action: string) {
-    let cheatEngine = "";
-    let missing = script === undefined || launcher === undefined ? "optionsNotLoaded" : "";
-    if (!missing && programs.some(isTable)) {
-      // The status is read now if it has not arrived yet; programs never wait for it.
-      try { cheatEngine = (engine ?? await readCheatEngine()).path; }
-      catch (error) { logUserAction(`${action} for app ${appId}`, error); throw error; }
-      if (!cheatEngine) missing = "cheat_engine_missing";
-    }
-    if (script === undefined || launcher === undefined || missing) {
-      const error = new Error(missing);
-      logUserAction(`${action} for app ${appId}`, error);
-      throw error;
-    }
-    const owner = { script, scripts: launcher.legacy, libraries: [directory, realDirectory].filter(Boolean), home: launcher.home };
-    // Proton's log goes with the trainers while the setting is on, and leaves with them.
-    const log = Boolean(settings?.proton_log) && programs.length > 0;
-    const owned = await getProtonLogOwned(appId).catch(() => false);
-    let owns = owned;
-    await update(current => {
-      const written = programs.length
-        ? setTrainerCommand(current, launcherCommand(script, programs, cheatEngine), sharedFolders(script, cheatEngine, programs), owner)
-        : setTrainerCommand(current, undefined, undefined, owner);
-      const result = setProtonLog(written, log, owned);
-      owns = result.owned;
-      return result.value;
-    }, action);
-    if (owns !== owned) {
-      await setProtonLogOwned(appId, owns).catch(error => logFrontend("error", `Recording PROTON_LOG of app ${appId} failed`, error));
-    }
-  }
+  /** Writes the selection; `action` is what the user did, for the log. */
+  const save = (programs: string[], action: string) =>
+    writeSelection(appId, programs, action, { launcher, settings, engine, libraries: [directory, realDirectory], update });
   /** Adds a program, or replaces the selection when only one may run. */
   async function add(path: string, action = `Select program "${fileName(path)}"`) {
     if (isTable(path) && confirmTable && !await confirmTable(path)) return;

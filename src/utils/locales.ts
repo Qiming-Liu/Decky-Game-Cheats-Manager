@@ -12,6 +12,7 @@ function translations(messages: Messages) {
       ? messages.downloadingPending
       : messages.downloading.replace("{percent}", () => String(percent)),
     downloadedTitle: (count: number) => messages.downloadedTitle.replace("{count}", () => String(count)),
+    downloadChosen: (name: string) => messages.downloadChosen.replace("{name}", () => name),
     deleteDescription: (name: string) => messages.deleteDescription.replace("{name}", () => name),
     runningWith: (name: string) => messages.runningWith.replace("{name}", () => name),
     foundCount: (count: number) => messages.foundCount.replace("{count}", () => String(count)),

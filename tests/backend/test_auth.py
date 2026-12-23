@@ -115,6 +115,20 @@ class AuthTest(unittest.TestCase):
         self.assertNotIn("private.invalid", str(ctx.exception) + output.getvalue())
         self.assertEqual(data_source.status()["state"], "connection_failed")
 
+    def test_the_configuration_starts_over_some_time_after_a_failed_connection(self):
+        import requests
+        clock = [100.0]
+        with patch.object(data_source.time, "monotonic", lambda: clock[0]):
+            with patch("requests.Session.request", side_effect=requests.ConnectionError("offline")), \
+                    self.assertRaises(data_source.DataSourceUnavailable):
+                data_source.get_signed_download_url("GCM/Data/translations.json")
+            clock[0] += data_source.OFFLINE_WAIT - 1
+            self.assertIs(data_source.client(), self.auth)
+            clock[0] += 1
+            fresh = data_source.client()
+            self.assertIsNot(fresh, self.auth)
+            self.assertIs(data_source.client(), fresh)
+
     def test_server_failure_maps_to_server_status(self):
         from requests import Response
         failure = Response()
