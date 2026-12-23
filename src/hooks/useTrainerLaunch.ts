@@ -98,7 +98,6 @@ export function useTrainerLaunch(appId: string, directory: string, realDirectory
     return () => { active = false; };
   }, [settings?.allow_multiple, settings?.launch_delay]);
 
-  const script = launcher?.path;
   const command = options === undefined || launcher === undefined ? undefined : trainerCommand(options, launcher.home);
   const selected = options === undefined || launcher === undefined ? undefined : launcherPrograms(command, launcher.path, ...launcher.legacy);
   const multiple = Boolean(settings?.allow_multiple);
