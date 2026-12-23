@@ -90,7 +90,7 @@ function Search({ game, trainers, directory, ready, start, pickButton, onBack }:
   const t = useTranslations();
   const jobs = useDownloads();
   const [keyword, setKeyword] = useState(game.name);
-  const { results, message, setMessage, searching, searched, search } = useTrainerSearch(game.name);
+  const { results, message, setMessage, searching, searched, search } = useTrainerSearch(game.appId, game.name);
   const [asked, setAsked] = useState(new Set<string>());
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { void search(game.name); }, []);
