@@ -47,6 +47,9 @@ function Word({ text }: { text: string }) {
   return <><span style={{ color: colors.accentText }}>{match[1]}</span><span style={{ color: colors.muted }}>=</span><span style={{ color: colors.warning }}>{match[3]}</span></>;
 }
 
+// The longest name the backend saves (py_modules/data/custom-options.json).
+const MAX_NAME_LENGTH = 80;
+
 function OptionEditor({ t, option, group, onSave, closeModal }: {
   t: Translations; option?: CustomOption; group: OptionGroup;
   onSave: (name: string, definitions: string[] | undefined) => Promise<void>; closeModal?: () => void;
@@ -59,7 +62,7 @@ function OptionEditor({ t, option, group, onSave, closeModal }: {
   const check = describe(t, content);
   async function submit() {
     if (editableContent && !check.ok) { setError(check.message || t.invalidOption); return; }
-    const shownName = name.trim() || content.trim();
+    const shownName = [...(name.trim() || content.trim().replace(/\s+/g, " "))].slice(0, MAX_NAME_LENGTH).join("");
     if (!shownName) { setError(t.nameRequired); return; }
     setBusy(true);
     try { await onSave(shownName, editableContent ? check.value! : undefined); closeModal?.(); }

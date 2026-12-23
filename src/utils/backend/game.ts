@@ -123,8 +123,7 @@ export const getTableTrust = callable<[path: string],
 export const confirmTableFile = callable<[path: string], { success: boolean; error?: string }>("confirm_table");
 export const getTable = callable<[path: string],
   { success: boolean; error?: string; table?: string; entries?: TableEntry[]; code?: TableCode[] }>("get_table");
-export const tableSession = callable<[action: "start" | "stop", table: string, app_id: string],
-  { success: boolean; error?: string }>("table_session");
+export const openTableSession = callable<[table: string], { success: boolean; error?: string }>("open_table_session");
 /** A process in Cheat Engine's own list (inside Proton): Windows process ID and name. */
 export interface GameProcess { pid: number; name: string; window: boolean; launched: boolean; memory: number }
 export const getGameProcesses = callable<[app_id: string, programs: string[], table: string],

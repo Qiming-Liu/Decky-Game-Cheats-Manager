@@ -9,7 +9,7 @@ import {
 import { changeCheatEngine } from "../hooks/useCheatEngine";
 import type { RunningTable } from "../hooks/useRunningTable";
 import {
-  attachTable, EntryScan, GameProcess, scanTable, getGameProcesses, getTable, getTableState, sendTableCommand, TableEntry, TableState, tableSession,
+  attachTable, EntryScan, GameProcess, scanTable, getGameProcesses, getTable, getTableState, openTableSession, sendTableCommand, TableEntry, TableState,
 } from "../utils/backend";
 import { errorMessage, useTranslations } from "../utils/i18n";
 import type { Translations } from "../utils/locales";
@@ -39,7 +39,6 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
   const [editing, setEditing] = useState<{ id: number; value: string }>();
   // Commands sent but not yet reported back, by entry.
   const [pending, setPending] = useState(new Map<number, number>());
-  const sessionTable = useRef("");
   const dropdowns = useRef<DropdownCache>(new Map());
 
   // A table never confirmed is pointed out: Cheat Engine has opened it
@@ -71,13 +70,12 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     return () => { disposed = true; };
   }, [table, appId]);
 
-  // One session per table: old commands are dropped at the start, the files at the end.
+  // The session outlives the panel: closing the menu right after a switch must not lose the command.
+  // The next start of a game drops what this one left (check_trainer_launch).
   useEffect(() => {
-    sessionTable.current = table;
-    void tableSession("start", table, appId).catch(() => {});
+    void openTableSession(table).catch(() => {});
     void getTable(table).then(result => { if (result.success && result.entries) setPreview(result.entries); }).catch(() => {});
-    return () => { void tableSession("stop", table, appId).catch(() => {}); };
-  }, [table, appId]);
+  }, [table]);
 
   // The newest command sent, and until when its reply is awaited at FAST_POLL.
   const awaited = useRef({ n: 0, until: 0 });

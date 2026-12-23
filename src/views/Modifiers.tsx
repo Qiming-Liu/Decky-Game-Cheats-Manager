@@ -30,6 +30,7 @@ import { CheckedBox, InUseBadge, small } from "./modifiers/marks";
 import { Pager } from "./modifiers/Pager";
 import { EnginePanel, ProgramList } from "./modifiers/ProgramList";
 import TrainerSearch from "./TrainerSearch";
+import { gamePageOpened } from "../chooseDownload";
 
 const PAGE_SIZE = data.page_size;
 // Downloads started before this load (kept by the backend across a frontend
@@ -140,7 +141,9 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   // A finished download is used automatically, replacing
   // the trainer in use (or joining it when several may run). The job waits until
   // the refreshed library lists it, and a table until Cheat Engine is installed
-  // too; each job is handled once per plugin load.
+  // too; each job is handled once per plugin load. While this page is closed,
+  // chooseWhenDone does the same for a trainer with one program.
+  useEffect(() => gamePageOpened(appId), [appId]);
   useEffect(() => {
     if (!settingsLoaded || !launch.ready || busy) return;
     const next = nextFinishedDownload(jobs, trainers,
@@ -202,7 +205,7 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
 
   if (searching) {
     showingFullPage.current = false;
-    return <Focusable flow-children="column">
+    return <Focusable flow-children="column" onCancelButton={() => setSearching(false)} onCancelActionDescription={t.back}>
       <PageHeader title={t.searchTitle} before={<IconButton label={t.back} style={{ background: colors.button, color: colors.text }}
         onClick={() => setSearching(false)}><BackIcon /></IconButton>}>
         {localFileButton}

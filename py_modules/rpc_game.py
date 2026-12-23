@@ -34,8 +34,8 @@ class GameRpc:
                       if isinstance(program, str) and program.lower().endswith(tuple(trainer_table.TABLE_EXTENSIONS))]
             # The launcher gives the bridge to the first table only (ct_bridge).
             bridged = tables[:1]
-            # A game that ended without the panel open leaves its session's
-            # commands and state behind; a new Cheat Engine would replay an old
+            # A game that ended leaves its session's commands and state
+            # behind; a new Cheat Engine would replay an old
             # attach to a process ID that is now another program.
             for program in bridged:
                 try:
@@ -128,18 +128,13 @@ class GameRpc:
         except (OSError, ValueError) as error:
             return {"success": False, "error": str(error)}
 
-    async def table_session(self, action: str, table: str, app_id: str = ""):
-        """Starts or stops the bridge to Cheat Engine for a running game's table.
+    async def open_table_session(self, table: str):
+        """Prepares the bridge to Cheat Engine for a running game's table, or keeps the running session.
         Attaching happens in the background when the game starts (check_trainer_launch)."""
-        # Follows the Quick Access panel opening and closing — not a user action, not logged.
+        # Follows the Quick Access panel opening — not a user action, not logged.
         try:
-            if action == "start":
-                await asyncio.to_thread(ct_bridge.start, table)
-                return {"success": True}
-            if action == "stop":
-                await asyncio.to_thread(ct_bridge.stop, table)
-                return {"success": True}
-            raise ValueError("Unknown table action.")
+            await asyncio.to_thread(ct_bridge.start, table, True)
+            return {"success": True}
         except (OSError, ValueError) as error:
             return {"success": False, "error": str(error)}
 
