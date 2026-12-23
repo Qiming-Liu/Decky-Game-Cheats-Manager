@@ -9,7 +9,7 @@ function start(answers, options = "") {
   const steam = { options }, toasts = [];
   const all = {
     get_settings: { allow_multiple: false, skip_launcher_check: false, proton_log: false },
-    get_launcher: { path: "/lib/.gcm.bat", legacy: [], home: "/home/deck" },
+    get_launcher: { success: true, path: "/lib/.gcm.bat", legacy: [], home: "/home/deck" },
     get_library: { success: true, directory: "/lib", trainers: [{ id: "e1", name: "Trainer", path: "/lib/t1", files: ["Trainer.exe"] }] },
     manage_trainer: { success: true, path: "/lib/t1/Trainer.exe" },
     get_downloads: [job("done")],
