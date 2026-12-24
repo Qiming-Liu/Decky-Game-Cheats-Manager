@@ -44,10 +44,12 @@ class ReleasePackageTest(unittest.TestCase):
             for name in ("package.json", "LICENSE", "README.md", "README.zh-CN.md", "README.zh-TW.md"):
                 (root / name).write_text("{}")
             (root / "plugin.json").write_text('{"name": "DeckyGCM", "flags": ["debug", "root"]}')
-            (root / "main.py").write_text("class Plugin: pass\n")
-            for name in ("py_modules/_gcm_core", "py_modules/_vendor/requests", "py_modules/data", "dist", "db", "gcm", "bin"):
+            (root / "main.py").write_bytes(b"class Plugin: pass\r\n")
+            for name in ("py_modules/_gcm_core", "py_modules/_vendor/requests", "resources", "py_modules/data", "dist", "db", "gcm", "bin"):
                 (root / name).mkdir(parents=True)
             (root / "py_modules/_vendor/requests/__init__.py").write_text("pass\n")
+            (root / "py_modules/_vendor/requests/emscripten_fetch_worker.js").write_text("DO_NOT_SHIP")
+            (root / "resources/decky_gcm.lua").write_bytes(b"return 1\r\n")
             (root / "py_modules/_gcm_core/auth.py").write_text("KEY = 'fixture-only'\n")
             (root / "py_modules/secret_config.py").write_text("DO_NOT_SHIP = True\n")
             (root / "py_modules/data/library.json").write_text("{}")
@@ -78,6 +80,10 @@ class ReleasePackageTest(unittest.TestCase):
                 self.assertIn("DeckyGCM/bin/gcm-pipewait.dll", names)
                 self.assertIn("DeckyGCM/bin/gcm-ce-context.dll", names)
                 self.assertEqual([name for name in names if name.endswith(".py")], ["DeckyGCM/main.py"])
+                # Published source is compared with the repository: same content, LF line endings.
+                self.assertEqual(archive.read("DeckyGCM/main.py"), b"class Plugin: pass\n")
+                self.assertEqual(archive.read("DeckyGCM/resources/decky_gcm.lua"), b"return 1\n")
+                self.assertEqual([name for name in names if name.endswith(".js")], ["DeckyGCM/dist/index.js"])
                 self.assertFalse(any("secret_config" in name or name.endswith(".map") for name in names))
                 metadata = json.loads(archive.read("DeckyGCM/plugin.json"))
                 self.assertEqual(metadata, {"name": "DeckyGCM", "flags": ["root"]})

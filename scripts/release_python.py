@@ -80,13 +80,12 @@ def packed_loader(source: bytes, filename: str, *, strip_debug: bool = True) -> 
 
 def protect_python(path: Path, root: Path):
     filename = path.relative_to(root).as_posix()
+    if filename == "main.py":
+        # Decky's entry point ships exactly as in the repository.
+        return
     # Third-party packages can depend on their docstrings or line metadata.
     strip_debug = "_vendor" not in path.relative_to(root).parts
     loader = packed_loader(path.read_bytes(), filename, strip_debug=strip_debug)
-    if filename == "main.py":
-        # Decky requires this source entry point; the implementation stays packed.
-        path.write_text(loader, encoding="utf-8")
-        return
     code = compile_release(loader.encode(), filename)
     header = importlib.util.MAGIC_NUMBER + struct.pack("<III", 0, 0, 0)
     path.with_suffix(".pyc").write_bytes(header + marshal.dumps(code))

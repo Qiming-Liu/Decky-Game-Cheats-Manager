@@ -37,6 +37,8 @@ def stage(root: Path, destination: Path):
         json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     shutil.copytree(root / "py_modules", destination / "py_modules", ignore=shutil.ignore_patterns(
         "__pycache__", "*.pyc", "secret_config.py", "*.pyd",
+        # urllib3 only loads this in a browser build of Python.
+        "emscripten_fetch_worker.js",
     ))
     shutil.copytree(root / "db", destination / "db")
     (destination / "bin").mkdir()
@@ -54,6 +56,9 @@ def stage(root: Path, destination: Path):
                     str(root / "dist/index.js"), str(destination / "dist/index.js")], check=True)
     (destination / "gcm").mkdir()
     shutil.copy2(root / "gcm/LICENSE.txt", destination / "gcm/LICENSE.txt")
+    # Shipped source must match the repository, also when packaged from a Windows checkout.
+    for source in (destination / "main.py", *(destination / "resources").glob("*.lua")):
+        source.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
     for source in sorted(destination.rglob("*.py")):
         protect_python(source, destination)
 
