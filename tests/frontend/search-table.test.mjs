@@ -21,6 +21,19 @@ test("results for the searched game come first and ties keep the database order"
   same(rankResults(results, []), results);
 });
 
+test("names match across full-width digits, accents, trademark signs and Roman numerals", () => {
+  const first = (names, results, searched) =>
+    rankResults(results.map(game_name => ({ game_name, trainer_name: "" })), searched)[0].game_name === names;
+  assert.ok(first("仁王3", ["仁王", "仁王3"], ["仁王３"]));
+  assert.ok(first("God of War Ragnarok", ["God of War", "God of War Ragnarok"], ["God of War Ragnarök"]));
+  assert.ok(first("致命躯壳2", ["致命躯壳", "致命躯壳2"], ["《致命躯壳 II》"]));
+  assert.ok(first("Battlefield 6", ["Battlefield", "Battlefield 6"], ["Battlefield™ 6"]));
+  // A name that goes on after the searched one is closer than one that ends before it.
+  assert.ok(first("Portal 2: Co-op", ["Portal", "Portal 2: Co-op"], ["Portal 2"]));
+  // The database's own name for the Steam game wins over a likeness to Steam's name.
+  assert.ok(first("Tales of Arise", ["破晓", "Tales of Arise"], ["破晓传奇", "Tales of Arise"]));
+});
+
 test("the database date is the newest file, or nothing", () => {
   assert.equal(databaseDate(undefined), "");
   assert.equal(databaseDate({ files: { a: null, b: "x" } }), "");
@@ -56,14 +69,16 @@ test("the bridge status follows what Cheat Engine has answered", () => {
   assert.equal(table.bridgeStatus(null, 20, 20), "noReply");
   assert.equal(table.bridgeStatus({ pid: 0 }, 99, 20), "notAttached");
   assert.equal(table.bridgeStatus({ pid: 42 }, 0, 20), "attached");
+  assert.equal(table.bridgeStatus({ pid: 42, age: 4 }, 4, 20), "attached");
+  assert.equal(table.bridgeStatus({ pid: 42, age: 20 }, 20, 20), "noReply");
   assert.equal(table.isScriptEntry({ type: "script", value: "1" }), true);
   assert.equal(table.isScriptEntry({ type: "4 Bytes", value: "??" }), true);
   assert.equal(table.isScriptEntry({ type: "4 Bytes", value: "100" }), false);
 });
 
 test("entry failures keep their reason; an older bridge's reason reads as rejected", () => {
-  same(["", "exited", "detached", "error", "value", "rejected", "activate"].map(table.entryFailure),
-    [null, "exited", "detached", "error", "value", "rejected", "rejected"]);
+  same(["", "exited", "detached", "error", "value", "invalid", "rejected", "activate"].map(table.entryFailure),
+    [null, "exited", "detached", "error", "value", "invalid", "rejected", "rejected"]);
 });
 
 test("a dropdown keeps its options array until the options change", () => {

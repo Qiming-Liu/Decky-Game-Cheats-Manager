@@ -22,16 +22,36 @@ _lock = threading.Lock()
 
 # Launchers installed by other tools. Names are shown by the frontend.
 PRESETS = _DATA["presets"]
-_PRESET_KEYS = {item["preset"] for item in PRESETS}
+_PRESETS = {item["preset"]: item for item in PRESETS}
+
+
+def _exists(definition: str) -> bool:
+    return os.path.isfile(os.path.join(decky.DECKY_USER_HOME, definition[2:]))
+
+
+def _places(preset: str) -> list[str]:
+    """Where a preset's launcher file is, or was before the tool moved it: the newest first."""
+    item = _PRESETS[preset]
+    return [*item["definitions"], *item.get("earlier", [])]
 
 
 def installed_presets() -> dict[str, bool]:
     """Whether each preset's launcher file exists. The plugin that installs it is not checked."""
-    home = decky.DECKY_USER_HOME
-    return {
-        item["preset"]: os.path.isfile(os.path.join(home, item["definitions"][0][2:]))
-        for item in PRESETS
-    }
+    return {preset: any(_exists(place) for place in _places(preset)) for preset in _PRESETS}
+
+
+def _located(options: list[dict]) -> list[dict]:
+    """The options with each preset at the place its tool uses here. A preset the user
+    edited stays as it is. `other` names the places it had in earlier or later versions."""
+    result = []
+    for item in options:
+        option = {key: value for key, value in item.items() if key != "earlier"}
+        places = _places(option["preset"]) if "preset" in option else []
+        if len(places) > 1 and option["definitions"][0] in places and len(option["definitions"]) == 1:
+            place = next((place for place in places if _exists(place)), places[0])
+            option.update(definitions=[place], other=[other for other in places if other != place])
+        result.append(option)
+    return result
 
 
 def _clean(options) -> list[dict]:
@@ -51,11 +71,12 @@ def _clean(options) -> list[dict]:
             raise ValueError("Invalid custom launch options.")
         seen.add(option_id)
         option = {"id": option_id, "name": name.strip(), "definitions": definitions}
-        if item.get("preset") in _PRESET_KEYS:
+        if item.get("preset") in _PRESETS:
             option["preset"] = item["preset"]
         if item.get("detected") is True:
             option["detected"] = True
-        # An option with an app ID belongs to that game only; others are global.
+        # An option with an app ID is listed by that game only; others are global: every
+        # game lists them, each with its own switch (see OptionGroup in custom.ts).
         app_id = item.get("app_id")
         if app_id is not None:
             if not isinstance(app_id, str) or not app_id.isascii() or not app_id.isdigit() or len(app_id) > 20:
@@ -69,12 +90,12 @@ def load() -> list[dict]:
     with _lock:
         data = read_json(PATH)
         if "options" not in data:
-            return [dict(item) for item in PRESETS]
+            return _located(PRESETS)
         try:
-            return _clean(data["options"])
+            return _located(_clean(data["options"]))
         except ValueError:
             decky.logger.warning("Custom launch options file is invalid; showing presets.")
-            return [dict(item) for item in PRESETS]
+            return _located(PRESETS)
 
 
 def reset() -> list[dict]:
@@ -82,11 +103,11 @@ def reset() -> list[dict]:
     with _lock:
         if os.path.exists(PATH):
             os.remove(PATH)
-    return [dict(item) for item in PRESETS]
+    return _located(PRESETS)
 
 
 def save(options) -> list[dict]:
     cleaned = _clean(options)
     with _lock:
         write_json(PATH, {"version": 1, "options": cleaned})
-    return cleaned
+    return _located(cleaned)

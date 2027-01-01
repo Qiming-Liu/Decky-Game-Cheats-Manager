@@ -11,6 +11,8 @@ let request = 0;
 let completed = "";
 // Finished tasks the user closed. The backend keeps them until the plugin reloads.
 const dismissed = new Set<string>();
+/** Finished downloads that were used already: chosen on the game's page, or started beside the running game. */
+export const usedDownloads = new Set<string>();
 const listeners = new Set<() => void>();
 const publish = (next: DownloadJob[]) => {
   jobs = next.filter((job) => !dismissed.has(job.id));
@@ -48,6 +50,18 @@ function subscribe(listener: () => void) {
 export function trackDownload(job: DownloadJob) {
   request++; // Discard a poll response started before this action.
   publish([...jobs.filter((item) => item.id !== job.id), job]);
+}
+
+/** The download once it is done or failed; undefined when it was cancelled or the backend no longer knows it. */
+export async function downloadEnd(id: string): Promise<DownloadJob | undefined> {
+  for (;;) {
+    // A backend that does not answer is asked again.
+    const known = await getDownloads().catch(() => undefined);
+    const job = known?.find(item => item.id === id);
+    if (known && (!job || job.state === "cancelled")) return undefined;
+    if (job?.state === "done" || job?.state === "error") return job;
+    await new Promise(resolve => window.setTimeout(resolve, timing.downloads_poll_ms));
+  }
 }
 
 /** Hides a failed task's row for the rest of this frontend load. */

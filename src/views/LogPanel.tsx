@@ -4,6 +4,7 @@ import { Focusable } from "@decky/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clearLog, exportLog, getLog, getLogExportDirectory, LogLine } from "../utils/backend";
 import { PLUGIN_NAME, useTranslations } from "../utils/i18n";
+import { pickerFolder } from "../utils/picker";
 import { colors, IconButton, mono } from "./shell";
 import { DownloadIcon, TrashIcon } from "./icons";
 
@@ -38,7 +39,7 @@ export default function LogPanel({ height }: { height: string }) {
   async function exportFile() {
     let folder: string;
     try {
-      const start = await getLogExportDirectory().catch(() => "/home");
+      const start = await getLogExportDirectory().catch(pickerFolder);
       const picked = await openFilePicker(FileSelectionType.FOLDER, start, false, true);
       folder = picked.realpath || picked.path;
     } catch { return; }

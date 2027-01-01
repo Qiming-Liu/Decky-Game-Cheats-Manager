@@ -5,7 +5,7 @@
     { "id": "fsync", "name": "PROTON_NO_FSYNC", "value": "1" },
     { "id": "overlay", "name": "LD_PRELOAD", "value": "" },
     { "id": "sdl", "name": "PROTON_USE_SDL", "value": "1" },
-    { "id": "log", "name": "PROTON_LOG", "value": "1" }
+    { "id": "log", "name": "PROTON_LOG", "value": "1", "also": ["-unwind"] }
   ],
   "language_names": ["LANG", "HOST_LC_ALL"],
   "language_encoding": ".UTF-8",

@@ -28,6 +28,8 @@ import launch_check
 import steam_library
 import table_scan
 
+# In the environment of every program the plugin starts (launcher.py, running_start.py).
+TRAINER_MARK = b"GCM_TRAINER=1"
 PROC = Path("/proc")
 MAPS_LIMIT = 16 * 1024 * 1024
 MAX_FILES = 400
@@ -115,10 +117,13 @@ def prelaunch(app_id: str, exe: str = "") -> dict:
 
 
 def _game_pid(app_id: str, programs: list[str], proc: Path) -> int:
-    """The game's own process with the most memory; trainers and Wine's programs are left out."""
+    """The game's own process with the most memory; trainers and Wine's programs are left out.
+
+    What the plugin started carries TRAINER_MARK, and so does whatever that opened. Such a
+    program is taken only when nothing else is there: a mod's launcher may have started the game."""
     names = {game_window._base(program) for program in programs if isinstance(program, str) and program}
     markers = game_window._app_markers(app_id)
-    best, pages = 0, -1
+    best, rank = 0, (False, -1)
     try:
         pids = [entry.name for entry in proc.iterdir() if entry.name.isdigit()]
     except OSError:
@@ -128,13 +133,17 @@ def _game_pid(app_id: str, programs: list[str], proc: Path) -> int:
         # another Steam ID still runs under the reaper of the app that was launched.
         if not game_window._belongs(pid, markers, proc) and launch_check.reaper_app(pid, proc) != app_id:
             continue
-        head = next((word for word in game_window._command(int(pid), proc)[:4] if word.lower().endswith(".exe")), "")
+        words = game_window._command(int(pid), proc)[:4]
+        # Proton's own script names the game too, and outweighs a small game.
+        if any(game_window._base(word) == "proton" for word in words):
+            continue
+        head = next((word for word in words if word.lower().endswith(".exe")), "")
         name = game_window._base(head)
         if not name or name in names or name in game_window.NOT_THE_GAME or "cheatengine" in name.replace(" ", ""):
             continue
-        resident = game_window._resident(int(pid), proc)
-        if resident > pages:
-            best, pages = int(pid), resident
+        found = (not game_window._belongs(pid, {TRAINER_MARK}, proc), game_window._resident(int(pid), proc))
+        if found > rank:
+            best, rank = int(pid), found
     return best
 
 

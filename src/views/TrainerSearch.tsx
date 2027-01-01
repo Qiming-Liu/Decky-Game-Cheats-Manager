@@ -1,14 +1,17 @@
-import { useTranslations, errorMessage, initLanguage, getSearchLanguage } from "../utils/i18n";
+import { useTranslations, errorMessage } from "../utils/i18n";
 import { Focusable, Spinner, TextField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import {
-  cancelDownload, DatabaseStatus, DownloadJob, downloadTrainer, getDatabaseStatus, logFrontend, searchTrainers, TrainerResult,
+  cancelDownload, DownloadJob, downloadTrainer, TrainerResult,
 } from "../utils/backend";
+import { focusFirst } from "../hooks/useKeepFocus";
 import { useLibrary, invalidateLibrary } from "../hooks/useLibrary";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
 import { downloadCheatEngine, useCheatEngine } from "../hooks/useCheatEngine";
-import { databaseDate, rankResults } from "../domain/search";
-import { activeVersion, downloadedVersion, originLabel, unreadDownloads } from "../domain/trainer";
+import { useTrainerSearch } from "../hooks/useTrainerSearch";
+import { databaseDate } from "../domain/search";
+import { chooseWhenDone } from "../chooseDownload";
+import { activeVersion, downloadedVersion, failedVersion, originLabel, unreadDownloads } from "../domain/trainer";
 import { isActiveJob, jobPercent } from "../domain/trainerList";
 import { Button, colors, jobStateLabel, Progress, Row, Status } from "./shell";
 import { CheckIcon, InfoIcon } from "./icons";
@@ -25,37 +28,10 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
   useEffect(() => { if (!libraryLoading) done().forEach(id => read.add(id)); }, [libraryLoading]);
   const unread = libraryLoading ? unreadDownloads(jobs, appId, read) : [];
   const [keyword, setKeyword] = useState(initialKeyword);
-  const [results, setResults] = useState<TrainerResult[]>([]);
-  const [message, setMessage] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searched, setSearched] = useState(false);
+  const { results, message, setMessage, searching, searched, database, search } = useTrainerSearch(appId, initialKeyword, library?.game_name);
   const [starting, setStarting] = useState(new Set<string>());
-  const [database, setDatabase] = useState<DatabaseStatus>();
-  const sequence = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
-  async function search(query: string, cachedOnly = false) {
-    if (!query.trim()) return;
-    const request = ++sequence.current;
-    setSearching(true); setMessage(""); setResults([]);
-    try {
-      const status = await getDatabaseStatus().catch(() => undefined);
-      if (request === sequence.current) setDatabase(status);
-      if (cachedOnly && !status?.ready) return;
-      if (request !== sequence.current) return;
-      await initLanguage();
-      if (request !== sequence.current) return;
-      const response = await searchTrainers(query, getSearchLanguage());
-      if (request !== sequence.current) return;
-      setSearched(true);
-      if (!response.success) setMessage(response.error || "searchFailed");
-      else { setResults(rankResults(response.results, [query, library?.game_name])); if (!response.results.length) setMessage("noResults"); }
-    } catch (error) {
-      logFrontend("error", "Trainer search failed", error);
-      if (request === sequence.current) setMessage("searchFailed");
-    }
-    finally { if (request === sequence.current) setSearching(false); }
-  }
   useEffect(() => {
     const name = initialKeyword || library?.game_name;
     if (name && !initialized.current) {
@@ -64,11 +40,10 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
       void search(name, true);
     }
   }, [initialKeyword, library?.game_name]);
-  useEffect(() => () => { sequence.current++; }, []);
-  // New results take the focus, so the first one is a press away.
-  useEffect(() => {
-    if (results.length) list.current?.querySelector<HTMLElement>(".DialogButton:not(.Disabled)")?.focus();
-  }, [results]);
+  // New results take the focus, so the first one is a press away. Their buttons
+  // can be pressed once the library has been read.
+  const ready = Boolean(library?.success);
+  useEffect(() => { if (results.length && ready) focusFirst(list.current); }, [results, ready]);
   const [cancelling, setCancelling] = useState(new Set<string>());
   async function cancel(job: DownloadJob) {
     const jobId = job.id;
@@ -94,6 +69,7 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
         throw new Error(response.error || "Could not start download.");
       }
       trackDownload(response.job);
+      void chooseWhenDone(response.job.id, appId, library?.game_name || initialKeyword);
     } catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
     finally { setStarting(previous => { const next = new Set(previous); next.delete(trainer.id); return next; }); }
   }
@@ -114,22 +90,24 @@ export default function TrainerSearch({ appId, initialKeyword }: { appId: string
       const installed = downloadedVersion(trainer, library?.trainers || [], unread);
       const otherVersion = library?.trainers?.some(item => item.trainer_id === trainer.id);
       const job = activeVersion(trainer, jobs);
+      const failed = job || installed ? undefined : failedVersion(trainer, jobs);
       const percent = jobPercent(job);
       const details = [trainer.version, trainer.table ? t.tableLabel : originLabel(trainer.origin), trainer.author, otherVersion && !installed ? t.otherVersionInstalled : ""]
         .filter(Boolean).join(" · ");
       const description = job ? <span style={{ color: colors.accentText }}>{jobStateLabel(t, job, percent)}</span>
+        : failed ? <span style={{ color: colors.warning }}>{jobStateLabel(t, failed, 0)}{failed.error && ` · ${errorMessage(failed.error, t)}`}</span>
         : trainer.table ? <>{details} · {t.cheatEngineRequired}{engine && !engine.installed && <span style={{ color: colors.warning }}> · {t.ceDownloadsWith}</span>}</>
         : details;
       const small = { height: 36, padding: "0 16px", fontSize: 13 } as const;
-      return <Row key={trainer.id} tall title={trainer.trainer_name} description={description}
+      return <Row key={trainer.id} tall title={trainer.trainer_name} description={description} wrap={Boolean(failed)}
         footer={job ? <Progress percent={percent} label={trainer.trainer_name} /> : undefined}>
-        {installed ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 36, fontSize: 13, color: colors.muted, padding: "0 14px" }}>
-          <CheckIcon size={14} />{t.downloaded}</span>
+        {/* One button all along: a controller keeps its place when a download ends. */}
+        {installed ? <Button ghost style={{ ...small, padding: "0 14px", color: colors.muted }}><CheckIcon size={14} />{t.downloaded}</Button>
           : job ? <Button ghost style={{ ...small, padding: "0 14px" }}
             disabled={cancelling.has(job.id) || !isActiveJob(job)}
             onClick={() => { void cancel(job); }}>{cancelling.has(job.id) ? t.cancelling : t.cancel}</Button>
-          : <Button style={small} disabled={starting.has(trainer.id) || !library?.success} onClick={() => { void download(trainer); }}>
-            {starting.has(trainer.id) ? t.starting : t.download}</Button>}
+          : <Button style={small} disabled={starting.has(trainer.id) || !ready} onClick={() => { void download(trainer); }}>
+            {starting.has(trainer.id) ? t.starting : failed ? t.retry : t.download}</Button>}
       </Row>;
     })}</div>
     {results.length > 0 && <div style={{ borderTop: `1px solid ${colors.line}` }} />}

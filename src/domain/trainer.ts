@@ -18,6 +18,13 @@ export function activeVersion(trainer: TrainerResult, jobs: DownloadJob[]): Down
     && ACTIVE_JOB_STATES.includes(item.state));
 }
 
+/** The displayed version's last download when it failed; a new attempt replaces it. */
+export function failedVersion(trainer: TrainerResult, jobs: DownloadJob[]): DownloadJob | undefined {
+  const last = jobs.filter(item => item.trainer_id === trainer.id && item.version === trainer.version)
+    .sort((a, b) => b.started_at - a.started_at)[0];
+  return last?.state === "error" ? last : undefined;
+}
+
 /**
  * This game's finished downloads the library has not been read for yet: `read`
  * holds the tasks that were finished when a read of the library completed.
@@ -44,6 +51,8 @@ export const originLabel = (origin: string) => ORIGIN_LABELS[origin] || "";
 
 /** The files of a trainer that can start beside the game: programs, scripts and tables. */
 export const launchableFiles = (trainer: Pick<LocalTrainer, "files">) => trainer.files.filter(isLaunchableFile);
+/** The same without tables: what can start without Cheat Engine. */
+export const programFiles = (trainer: Pick<LocalTrainer, "files">) => launchableFiles(trainer).filter(file => !isTableFile(file));
 /** True when the trainer holds a table and nothing else to start. */
 export const tableOnly = (trainer: Pick<LocalTrainer, "files">) => {
   const files = launchableFiles(trainer);

@@ -75,7 +75,7 @@ def _library_entries(root: Path) -> list[dict]:
     return entries
 
 
-def _linked_entry(link: dict) -> dict:
+def linked_entry(link: dict) -> dict:
     path = Path(link["path"])
     return {
         "id": library_settings.link_id(link), "name": path.stem, "path": str(path), "files": [path.name],
@@ -100,6 +100,6 @@ def scan(app_id: str = "", names: list[str] | None = None) -> dict:
         # A file inside a listed library entry is already reachable through it.
         if any(path == folder or path.is_relative_to(folder) for folder in shown):
             continue
-        entries.append(_linked_entry(link))
+        entries.append(linked_entry(link))
     # Trainer paths are resolved, so callers comparing them need the resolved root too.
     return {"directory": str(root), "real_directory": str(root.resolve()), "trainers": entries}

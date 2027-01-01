@@ -16,21 +16,6 @@ from library import LibraryCase
 
 class LibraryTest(LibraryCase):
 
-    def test_directory_persists_and_switch_moves_files(self):
-        (self.library / "trainer.CT").write_bytes(b"table")
-        target = self.root / "other"
-        target.mkdir()
-        trainer_library.set_directory(str(target))
-        self.assertEqual(Path(trainer_library.directory()), target.resolve())
-        self.assertFalse((self.library / "trainer.CT").exists())
-        self.assertEqual((target / "trainer.CT").read_bytes(), b"table")
-        self.assertEqual(len(trainer_library.scan()["trainers"]), 1)
-        with self.assertRaisesRegex(ValueError, "library_changed"):
-            asyncio.run(trainer_download.start({}, expected_directory=str(self.library)))
-        with self.assertRaises((OSError, ValueError)):
-            trainer_library.set_directory(str(self.root / "missing"))
-        self.assertEqual(Path(trainer_library.directory()), target.resolve())
-
     def test_scanned_paths_match_selected_executables_through_library_alias(self):
         folder = self.library / "Trainer"
         folder.mkdir()
@@ -43,55 +28,6 @@ class LibraryTest(LibraryCase):
                 executable = trainer_library.executable(item["id"], item["files"][0], alias)
                 # The frontend recognizes a selected executable by its entry path.
                 self.assertIn(Path(item["path"]), (Path(executable), Path(executable).parent))
-
-    def test_migration_preserves_metadata_and_support_files(self):
-        folder = self.library / "Imported"
-        folder.mkdir()
-        (folder / "Trainer.exe").write_bytes(b"program")
-        (folder / "support.dll").write_bytes(b"support")
-        library_storage.write_json(folder / library_storage.METADATA,
-                                   {"schema_version": 1, "game_name": "Example", "app_ids": ["42"]})
-        target = self.root / "new"
-        target.mkdir()
-        trainer_library.set_directory(str(target))
-        item = trainer_library.scan("42")["trainers"][0]
-        self.assertEqual((Path(item["path"]) / "support.dll").read_bytes(), b"support")
-        self.assertEqual(item["game_name"], "Example")
-        self.assertEqual(list(self.library.iterdir()), [])
-
-    def test_migration_conflict_or_copy_failure_preserves_originals(self):
-        (self.library / "trainer.CT").write_bytes(b"original")
-        target = self.root / "new"
-        target.mkdir()
-        (target / "trainer.CT").write_bytes(b"existing")
-        with self.assertRaisesRegex(ValueError, "library_conflict"):
-            trainer_library.set_directory(str(target))
-        self.assertEqual((target / "trainer.CT").read_bytes(), b"existing")
-        (target / "trainer.CT").unlink()
-        with patch("library_transactions.shutil.copy2", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                trainer_library.set_directory(str(target))
-        self.assertEqual(Path(trainer_library.directory()), self.library.resolve())
-        self.assertEqual((self.library / "trainer.CT").read_bytes(), b"original")
-        self.assertEqual(list(target.iterdir()), [])
-
-    def test_settings_failure_rolls_back_published_migration(self):
-        (self.library / "trainer.CT").write_bytes(b"original")
-        target = self.root / "new"
-        target.mkdir()
-        with patch("library_settings.write_json", side_effect=OSError("settings failed")):
-            with self.assertRaises(OSError):
-                trainer_library.set_directory(str(target))
-        self.assertEqual(Path(trainer_library.directory()), self.library.resolve())
-        self.assertEqual((self.library / "trainer.CT").read_bytes(), b"original")
-        self.assertEqual(list(target.iterdir()), [])
-
-    def test_migration_rejects_nested_paths(self):
-        nested = self.library / "nested"
-        nested.mkdir()
-        for target in (nested, self.root):
-            with self.assertRaisesRegex(ValueError, "library_nested"):
-                trainer_library.set_directory(str(target))
 
     def test_local_file_is_used_in_place_and_removing_it_keeps_the_file(self):
         source = self.root / "Downloads" / "My Tool.bat"
@@ -112,6 +48,25 @@ class LibraryTest(LibraryCase):
         trainer_library.delete(item["id"], str(self.library), "42")
         self.assertEqual(trainer_library.scan("42")["trainers"], [])
         self.assertEqual(source.read_bytes(), b"program")
+
+    def test_a_local_file_inside_another_games_folder_can_be_used_again_and_removed(self):
+        folder = self.library / "Other"
+        folder.mkdir()
+        source = folder / "Tool.exe"
+        source.write_bytes(b"program")
+        trainer_library.link_file(str(source), "42", "Example", str(self.library))
+        item = next(item for item in trainer_library.scan("42")["trainers"] if item["id"].startswith("link-"))
+        self.assertEqual(trainer_library.executable(item["id"], "Tool.exe", str(self.library)), str(source.resolve()))
+        trainer_library.delete(item["id"], str(self.library), "42")
+        self.assertEqual(trainer_library.scan("42")["trainers"], [])
+        self.assertTrue(source.is_file())
+
+    def test_a_local_file_the_launcher_cannot_be_given_is_not_listed(self):
+        source = self.root / "100% tool.exe"
+        source.write_bytes(b"program")
+        with self.assertRaisesRegex(ValueError, "invalid_program_path"):
+            trainer_library.link_file(str(source), "42", "Example", str(self.library))
+        self.assertEqual(trainer_library.scan("42")["trainers"], [])
 
     def test_local_file_accepts_programs_and_tables_only(self):
         source = self.root / "Trainer.zip"
@@ -198,15 +153,6 @@ class LibraryTest(LibraryCase):
         (folder / "Trainer.exe").write_bytes(b"program")
         library_storage.write_json(folder / library_storage.METADATA, {"schema_version": 1, "app_ids": ["42"]})
         trainer_library.link_file(str(folder / "Trainer.exe"), "42", "Example", str(self.library))
-        self.assertEqual(len(trainer_library.scan("42")["trainers"]), 1)
-
-    def test_links_survive_library_folder_change(self):
-        source = self.root / "Trainer.exe"
-        source.write_bytes(b"program")
-        trainer_library.link_file(str(source), "42", "Example", str(self.library))
-        target = self.root / "new"
-        target.mkdir()
-        trainer_library.set_directory(str(target))
         self.assertEqual(len(trainer_library.scan("42")["trainers"]), 1)
 
     def test_management_rejects_stale_directory_and_unknown_files(self):

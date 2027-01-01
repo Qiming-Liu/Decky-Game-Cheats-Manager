@@ -8,8 +8,9 @@ import { isTable } from "../domain/trainerCommand";
 import {
   engineDownload, isActiveJob, jobPercent, jobsWithRows, needsCheatEngine, nextFinishedDownload, orderByName, pageOf, pagesWith, programLabel, rowAction,
 } from "../domain/trainerList";
+import { focusFirst, useKeepFocus } from "../hooks/useKeepFocus";
 import { invalidateLibrary, useLibrary } from "../hooks/useLibrary";
-import { trackDownload, useDownloads } from "../hooks/useDownloads";
+import { trackDownload, usedDownloads, useDownloads } from "../hooks/useDownloads";
 import { useSettings } from "../hooks/useSettings";
 import { useTrainerLaunch } from "../hooks/useTrainerLaunch";
 import { useGameEnvironment } from "../hooks/useGameEnvironment";
@@ -20,6 +21,7 @@ import { askTable, confirmTableUse, tableTrust } from "./confirmTable";
 import { downloadCheatEngine } from "../hooks/useCheatEngine";
 import { bumperStep } from "../utils/bumpers";
 import { errorMessage, getLanguage, useTranslations } from "../utils/i18n";
+import { trainerFolder } from "../utils/picker";
 import { Button, Collapsible, colors, IconButton, jobStateLabel, PageHeader, Row, Status } from "./shell";
 import {
   AlertCircleIcon, BackIcon, CheckCircleIcon, ChevronUpIcon, CircleIcon, FolderIcon, SearchIcon, SquareIcon, TrashIcon, WarningIcon,
@@ -30,12 +32,12 @@ import { CheckedBox, InUseBadge, small } from "./modifiers/marks";
 import { Pager } from "./modifiers/Pager";
 import { EnginePanel, ProgramList } from "./modifiers/ProgramList";
 import TrainerSearch from "./TrainerSearch";
+import { gamePageOpened } from "../chooseDownload";
 
 const PAGE_SIZE = data.page_size;
 // Downloads started before this load (kept by the backend across a frontend
 // reload) are never applied, so reopening the page does not switch trainers.
 const LOADED_AT = Date.now() / 1000;
-const autoSelected = new Set<string>();
 
 /** `unsupportedTool` names the game's compatibility tool when it is known to break trainers. */
 export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { appId: string; gameName: string; unsupportedTool?: string }) {
@@ -75,6 +77,17 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   const [page, setPage] = useState(0);
   // A short last page keeps the height of a full one so the pager never moves.
   const listRef = useRef<HTMLDivElement>(null);
+  useKeepFocus(listRef);
+  // Back from the search page, a controller lands on the first trainer, or on the Search button.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const searched = useRef(false);
+  useEffect(() => {
+    if (searching) searched.current = true;
+    else if (searched.current) {
+      searched.current = false;
+      if (!focusFirst(listRef.current)) focusFirst(pageRef.current);
+    }
+  }, [searching]);
   const [fullHeight, setFullHeight] = useState(0);
   const showingFullPage = useRef(false);
   useLayoutEffect(() => {
@@ -141,13 +154,15 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   // A finished download is used automatically, replacing
   // the trainer in use (or joining it when several may run). The job waits until
   // the refreshed library lists it, and a table until Cheat Engine is installed
-  // too; each job is handled once per plugin load.
+  // too; each job is handled once per plugin load. While this page is closed,
+  // chooseWhenDone does the same for a trainer with one program.
+  useEffect(() => gamePageOpened(appId), [appId]);
   useEffect(() => {
     if (!settingsLoaded || !launch.ready || busy) return;
     const next = nextFinishedDownload(jobs, trainers,
-      { loadedAt: LOADED_AT, handled: autoSelected, engineInstalled: Boolean(engine?.installed) });
+      { loadedAt: LOADED_AT, handled: usedDownloads, engineInstalled: Boolean(engine?.installed) });
     if (!next) return;
-    autoSelected.add(next.job.id);
+    usedDownloads.add(next.job.id);
     const programs = launchableFiles(next.trainer);
     if (programs.length === 1 && launch.indexOf(next.trainer) < 0) void action(() => launch.select(next.trainer, programs[0]));
     else if (programs.length > 1) setOpen(next.trainer.id);
@@ -162,17 +177,19 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
     if (trainer) useTable(trainer);
   }, [pendingTable, engine?.installed, launch.ready, busy, trainers]);
 
-  async function pickLocalFile() {
+  /** Uses a local file. `moved` is the entry whose file is gone: the new one takes its place. */
+  async function pickLocalFile(moved?: LocalTrainer) {
     let source: string;
     try {
-      const picked = await openFilePicker(FileSelectionType.FILE, "/home", true, true, undefined, PICKER_EXTENSIONS);
+      const picked = await openFilePicker(FileSelectionType.FILE, await trainerFolder(library?.directory), true, true, undefined, PICKER_EXTENSIONS);
       source = picked.realpath || picked.path;
     } catch { return; }
     if (isTableFile(source) && !await confirmTableUse(t, source)) return;
     await action(async () => {
       const path = await linkTrainer({ appId, directory: library?.directory || "", source, gameName });
+      await launch.use(path, moved);
+      if (moved && moved.path !== path) await deleteTrainer({ appId, directory: library?.directory || "", entryId: moved.id });
       invalidateLibrary();
-      await launch.use(path);
       setSearching(false);
     });
   }
@@ -181,9 +198,10 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   // cache and come back on the next download, and a linked file is only forgotten.
   function remove(trainer: LocalTrainer) {
     void action(async () => {
-      if (launch.isSelected(trainer)) await launch.unselect(trainer);
+      // Deleted first: a trainer that could not be deleted stays selected.
       await deleteTrainer({ appId, directory: library?.directory || "", entryId: trainer.id });
       invalidateLibrary();
+      if (launch.isSelected(trainer)) await launch.unselect(trainer);
     });
   }
 
@@ -202,7 +220,7 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
 
   if (searching) {
     showingFullPage.current = false;
-    return <Focusable flow-children="column">
+    return <Focusable flow-children="column" onCancelButton={() => setSearching(false)} onCancelActionDescription={t.back}>
       <PageHeader title={t.searchTitle} before={<IconButton label={t.back} style={{ background: colors.button, color: colors.text }}
         onClick={() => setSearching(false)}><BackIcon /></IconButton>}>
         {localFileButton}
@@ -236,7 +254,9 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
         tables: tables.length, engineMoved: launch.engineState === "moved", multiple,
       });
       const activate = what === "choose" ? () => choose(trainer)
-        : what === "unselect" ? () => { void action(() => launch.unselect(trainer)); } : undefined;
+        : what === "unselect" ? () => { void action(() => launch.unselect(trainer)); }
+        // The trainer in use has nothing to do but keeps the controller's place.
+        : current ? () => {} : undefined;
       if (open === trainer.id) {
         const count = tableOnly(trainer) ? t.tableCount(programs.length)
           : multiple ? t.programCountMultiple(programs.length) : t.programCount(programs.length);
@@ -249,7 +269,7 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
       return <Row key={trainer.id} tall icon={icon} title={trainer.name} description={description} highlight={current}
         titleColor={current ? colors.text : "#dcdedf"} disabled={busy || !launch.ready} onActivate={activate}
         aside={current && <InUseBadge label={t.inUse} />}>
-        {trainer.missing && <Button style={small} disabled={busy} onClick={() => { void pickLocalFile(); }}>{t.reselectFile}</Button>}
+        {trainer.missing && <Button style={small} disabled={busy} onClick={() => { void pickLocalFile(trainer); }}>{t.reselectFile}</Button>}
         <IconButton tone="danger" label={linked ? t.removeLink : t.delete} disabled={busy || !launch.ready}
           onClick={() => remove(trainer)}><TrashIcon /></IconButton>
       </Row>;
@@ -286,7 +306,7 @@ export default function Modifiers({ appId, gameName, unsupportedTool = "" }: { a
   }
 
   // L1/R1 turn the list's pages from anywhere on the page.
-  return <Focusable flow-children="column"
+  return <Focusable ref={pageRef} flow-children="column"
     onButtonDown={bumperStep(direction => setPage(Math.min(shown.count - 1, Math.max(0, shown.index + direction))))}>
     <PageHeader title={t.tabModifiers}>
       {unsupportedTool && <Button style={{ background: colors.danger, color: "#fff" }}

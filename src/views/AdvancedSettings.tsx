@@ -1,14 +1,12 @@
-import { isActiveJob } from "../domain/trainerList";
+import { engineDownload, isActiveJob, jobPercent } from "../domain/trainerList";
 import timing from "../data/timing.json";
-import { FileSelectionType, openFilePicker } from "@decky/api";
 import { Dropdown, Focusable, Toggle } from "@decky/ui";
 import { ReactNode, useEffect, useState } from "react";
 import { changeSettings, useSettings } from "../hooks/useSettings";
 import { changeCheatEngine, downloadCheatEngine, useCheatEngine } from "../hooks/useCheatEngine";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
-import { invalidateLibrary } from "../hooks/useLibrary";
 import {
-  DatabaseState, getLibrarySettings, LAUNCH_DELAYS, logFrontend, refreshDatabase, setLibraryDirectory,
+  DatabaseState, getLibrarySettings, LAUNCH_DELAYS, logFrontend, refreshDatabase,
 } from "../utils/backend";
 import { errorKey, errorMessage, useTranslations } from "../utils/i18n";
 import { Translations } from "../utils/locales";
@@ -24,14 +22,14 @@ const formatTime = (seconds: number) => {
 /** One short word for why a database update failed. */
 function failureReason(t: Translations, error: string) {
   const key = errorKey(error);
-  if (key === "connectionFailed") return t.failConnection;
+  if (key === "connectionFailed" || key === "downloadIncomplete") return t.failConnection;
   if (key === "authenticationFailed" || key === "dataSourceMissing" || key === "dataSourceInvalid") return t.failAuth;
   if (key === "rateLimited") return t.failRate;
   if (key === "invalidDatabase") return t.failCorrupt;
   return t.failServer;
 }
 
-/** A small card of the storage section: label, value, hint and one button. */
+/** A small card of the storage section: label, value, hint and a button, if any. */
 function Card({ label, children, hint, action }: { label: string; children: ReactNode; hint: ReactNode; action: ReactNode }) {
   return <Focusable flow-children="column" aria-label={label} style={{
     boxSizing: "border-box", padding: "clamp(8px, 1.5vh, 12px) 14px", borderRadius: 4, background: "rgba(0,0,0,.28)",
@@ -52,7 +50,8 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
   const settings = useSettings();
   const engine = useCheatEngine();
   // Cheat Engine downloads belong to no game: they are the jobs without one.
-  const engineJob = useDownloads().find(job => !job.app_ids.length && isActiveJob(job));
+  const engineJob = engineDownload(useDownloads());
+  const engineActive = Boolean(engineJob && isActiveJob(engineJob));
   const [directory, setDirectory] = useState("");
   const [database, setDatabase] = useState<DatabaseState>();
   const [busy, setBusy] = useState(false);
@@ -71,19 +70,6 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
     catch (error) { setMessage(error instanceof Error ? error.message : "unknownError"); }
     finally { setBusy(false); }
   }
-  async function chooseFolder() {
-    let path: string;
-    try {
-      const picked = await openFilePicker(FileSelectionType.FOLDER, directory || "~", false, true);
-      path = picked.realpath || picked.path;
-    } catch { return; }
-    await run(async () => {
-      const result = await setLibraryDirectory(path);
-      if (!result.success) throw new Error(result.error);
-      setDirectory(result.directory || path);
-      invalidateLibrary();
-    });
-  }
   function updateDatabase() {
     setDatabase(previous => previous && { ...previous, updating: true, progress: { done: 0, total: 0 }, error: "" });
     void run(async () => { await refreshDatabase(); await loadStorage(); });
@@ -93,8 +79,8 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
     const job = await downloadCheatEngine(reinstall);
     if (job) trackDownload(job);
   });
-  const percent = engineJob ? engineJob.state === "extracting" ? 100 : engineJob.total ? Math.floor(engineJob.downloaded / engineJob.total * 100) : 0 : 0;
-  const engineDescription = engineJob ? <span style={{ color: colors.accentText }}>{jobStateLabel(t, engineJob, percent)}</span>
+  const engineDescription = engineJob ? <span style={{ color: engineActive ? colors.accentText : colors.warning }}>
+      {jobStateLabel(t, engineJob, jobPercent(engineJob))}{!engineActive && engineJob.error ? ` · ${errorMessage(engineJob.error, t)}` : ""}</span>
     : !engine ? t.loading
     : engine.installed ? <span style={mono}>{engine.folder}</span>
     : t.ceSharedHint;
@@ -138,15 +124,15 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
         <div style={{ borderTop: `1px solid ${colors.line}` }} />
 
         <SectionTitle>{t.ceTitle}</SectionTitle>
-        <Row dense highlight={Boolean(engine?.installed)} description={engineDescription}
-          title={<span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <Row dense highlight={Boolean(engine?.installed)} description={engineDescription} wrap={engineJob?.state === "error"}
+          title={<span style={{ display: "inline-flex", alignItems: "center", gap: 8, whiteSpace: "normal" }}>
             {dot(engine?.installed ? "#59bf40" : colors.dim)}{engine?.installed ? t.ceInstalled(engine.version) : t.ceNotInstalled}</span>}>
           {engine?.installed
             ? <>
-              <Button style={smallButton} disabled={busy || Boolean(engineJob)} onClick={() => { void downloadEngine(true); }}>{t.ceReinstall}</Button>
+              <Button style={smallButton} disabled={busy || engineActive} onClick={() => { void downloadEngine(true); }}>{t.ceReinstall}</Button>
               <IconButton tone="danger" label={t.delete} disabled={busy} onClick={() => { void run(() => changeCheatEngine("delete")); }}><TrashIcon /></IconButton>
             </>
-            : <Button style={smallButton} disabled={busy || Boolean(engineJob)} onClick={() => { void downloadEngine(); }}>{t.download}</Button>}
+            : <Button style={smallButton} disabled={busy || engineActive} onClick={() => { void downloadEngine(); }}>{t.download}</Button>}
         </Row>
         <Row dense title={t.autoAttach} description={t.autoAttachHint}>
           <Toggle value={Boolean(settings?.auto_attach)} disabled={busy || !settings} onChange={value => change({ auto_attach: value })} />
@@ -157,8 +143,7 @@ export default function AdvancedSettings({ embedded = false }: { embedded?: bool
       <Focusable flow-children="column" style={{ display: "flex", flexDirection: "column", minHeight: 0, overflowY: "auto" }}>
         <SectionTitle first>{t.storage}</SectionTitle>
         <Focusable flow-children={embedded ? "column" : "row"} style={{ display: "grid", gridTemplateColumns: embedded ? "minmax(0, 1fr)" : "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
-          <Card label={t.folder} hint={t.pathMoveHint}
-            action={<Button style={cardButton} disabled={busy || !directory} onClick={() => { void chooseFolder(); }}>{t.changePath}</Button>}>
+          <Card label={t.folder} hint="" action={null}>
             <div style={{ ...mono, fontSize: 13, color: colors.text, lineHeight: 1.45 }}>{directory || t.loading}</div>
           </Card>
           {databaseCard}

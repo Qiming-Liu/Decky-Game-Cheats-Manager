@@ -1,7 +1,7 @@
 import { ConfirmModal, Focusable, ModalRoot, showModal, Spinner, TextField, Toggle } from "@decky/ui";
 import { useState } from "react";
 import { COMMON_NAMES } from "../domain/common";
-import { CustomOption, detectedOption, isOptionEnabled, optionDefinitions, OptionGroup, optionsIn, setOptionEnabled } from "../domain/custom";
+import { allDefinitions, CustomOption, detectedOption, isOptionEnabled, isOptionOutdated, OptionGroup, optionsIn, setOptionEnabled } from "../domain/custom";
 import { parseLaunchOptionDefinitions } from "../domain/definitions";
 import { definitionKey, LaunchOptions, renderLaunchOptionDefinition } from "../domain/options";
 import { TRAINER_NAMES } from "../domain/trainerCommand";
@@ -21,14 +21,15 @@ const PRESET_NAMES: Record<string, string> = {
 export const optionName = (t: Translations, option: CustomOption) =>
   option.name || (option.preset && PRESET_NAMES[option.preset]) || (option.detected ? t.detectedName : "");
 const newId = () => `user-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const reserved = new Set([...COMMON_NAMES, ...TRAINER_NAMES]);
 
 /** Validates the launch options typed for one saved option; several words are allowed. */
 function describe(t: Translations, text: string): { ok: boolean; message: string; value?: string[] } {
-  if (!text.trim()) return { ok: false, message: "" };
   const definitions = parseLaunchOptionDefinitions(text);
+  if (!text.trim() || definitions?.length === 0) return { ok: false, message: t.contentRequired };
   if (!definitions) return { ok: false, message: t.invalidOption };
-  if (definitions.some(definition => definition.kind === "environment" && reserved.has(definition.name))) return { ok: false, message: t.reservedOption };
+  const sets = (names: readonly string[]) => definitions.some(item => item.kind === "environment" && names.includes(item.name));
+  if (sets(TRAINER_NAMES)) return { ok: false, message: t.reservedTrainerOption };
+  if (sets(COMMON_NAMES)) return { ok: false, message: t.reservedOption };
   return { ok: true, message: "", value: definitions.map(renderLaunchOptionDefinition) };
 }
 
@@ -47,6 +48,9 @@ function Word({ text }: { text: string }) {
   return <><span style={{ color: colors.accentText }}>{match[1]}</span><span style={{ color: colors.muted }}>=</span><span style={{ color: colors.warning }}>{match[3]}</span></>;
 }
 
+// The longest name the backend saves (py_modules/data/custom-options.json).
+const MAX_NAME_LENGTH = 80;
+
 function OptionEditor({ t, option, group, onSave, closeModal }: {
   t: Translations; option?: CustomOption; group: OptionGroup;
   onSave: (name: string, definitions: string[] | undefined) => Promise<void>; closeModal?: () => void;
@@ -58,8 +62,8 @@ function OptionEditor({ t, option, group, onSave, closeModal }: {
   const [busy, setBusy] = useState(false);
   const check = describe(t, content);
   async function submit() {
-    if (editableContent && !check.ok) { setError(check.message || t.invalidOption); return; }
-    const shownName = name.trim() || content.trim();
+    if (editableContent && !check.ok) { setError(check.message); return; }
+    const shownName = [...(name.trim() || content.trim().replace(/\s+/g, " "))].slice(0, MAX_NAME_LENGTH).join("");
     if (!shownName) { setError(t.nameRequired); return; }
     setBusy(true);
     try { await onSave(shownName, editableContent ? check.value! : undefined); closeModal?.(); }
@@ -134,6 +138,8 @@ export default function CustomOptions({ appId }: { appId: string }) {
       await update(current => setOptionEnabled(current, option, true, context), `Turn on new custom option "${name}"`);
     }} closeModal={() => modal.Close()} />, window);
   }
+  // Editing or deleting a global option changes the list every game shows, but the
+  // launch options of this game only: each game's switch is its own (OptionGroup).
   function edit(option: CustomOption) {
     const modal = showModal(<OptionEditor t={t} option={option} group={group} onSave={async (name, definitions) => {
       // The live "user launch options" row is saved under a new ID when first changed.
@@ -171,7 +177,7 @@ export default function CustomOptions({ appId }: { appId: string }) {
   const globalOptions = optionsIn(saved, "global", appId);
   const gameOptions = [...(live ? [live] : []), ...optionsIn(saved, "game", appId)];
   const wordsOf = (list: CustomOption[]) =>
-    new Set(list.filter(option => isOptionEnabled(options, option, context)).flatMap(option => optionDefinitions(option).map(definition => definitionKey(definition, context.home))));
+    new Set(list.filter(option => isOptionEnabled(options, option, context)).flatMap(option => allDefinitions(option).map(definition => definitionKey(definition, context.home))));
   const globalWords = wordsOf(globalOptions), gameWords = wordsOf(gameOptions);
   const trainerNames = new Set(TRAINER_NAMES);
   const common = new Set(COMMON_NAMES);
@@ -220,7 +226,7 @@ export default function CustomOptions({ appId }: { appId: string }) {
       const actions: MenuAction[] = [{ label: t.edit, onSelect: () => edit(option), disabled: busy }];
       if (option.id !== live?.id) actions.push({ label: t.delete, tone: "danger", onSelect: () => remove(option), disabled: busy });
       // Shown only while on, and not enforced: the user may install the tool later.
-      const missing = enabled && option.preset && !presetInstalled(option.preset);
+      const missing = enabled && option.preset && (!presetInstalled(option.preset) || isOptionOutdated(options, option, context));
       return <Row dense key={option.id}
         title={<>{optionName(t, option)}{missing && <span style={{
           // Shorter than the title's line, which clips anything taller.

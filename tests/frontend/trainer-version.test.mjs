@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./support/load.mjs";
 
-const { installedVersion, activeVersion, downloadedVersion, unreadDownloads } = load("src/domain/trainer");
+const { installedVersion, activeVersion, failedVersion, downloadedVersion, unreadDownloads } = load("src/domain/trainer");
 
 test("an installed version does not prevent downloading another version", () => {
   const trainer = { id: "same-url", version: "2" };
@@ -25,6 +25,15 @@ test("only the active task for the displayed version disables its download", () 
   assert.equal(activeVersion(trainer, [old]), undefined);
   assert.equal(activeVersion(trainer, [old, current]), current);
   assert.equal(activeVersion(trainer, [{ ...current, state: "done" }]), undefined);
+});
+
+test("a failed download is told until the next attempt", () => {
+  const trainer = { id: "same-url", version: "2" };
+  const failed = { trainer_id: trainer.id, version: "2", state: "error", started_at: 1 };
+  assert.equal(failedVersion(trainer, [failed]), failed);
+  assert.equal(failedVersion(trainer, [{ ...failed, version: "1" }]), undefined);
+  assert.equal(failedVersion(trainer, [{ ...failed, state: "queued", started_at: 2 }, failed]), undefined);
+  assert.equal(failedVersion(trainer, [failed, { ...failed, state: "cancelled", started_at: 2 }]), undefined);
 });
 
 test("a finished download counts as downloaded until the library has been read again", () => {

@@ -37,9 +37,8 @@ class CustomOptionsTest(unittest.TestCase):
 
     def test_reset_returns_to_presets(self):
         custom_options.save([])
-        self.assertEqual(custom_options.reset(), custom_options.PRESETS)
-        self.assertEqual(custom_options.load(), custom_options.PRESETS)
-        self.assertEqual(custom_options.reset(), custom_options.PRESETS)
+        self.assertEqual([item["id"] for item in custom_options.reset()], [item["id"] for item in custom_options.PRESETS])
+        self.assertEqual(custom_options.load(), custom_options.reset())
 
     def test_damaged_file_falls_back_to_presets(self):
         self.path.write_text('{"options": "broken"}', encoding="utf-8")
@@ -53,6 +52,22 @@ class CustomOptionsTest(unittest.TestCase):
         for app_id in ("../1", 42, "", "１２"):
             with self.assertRaises(ValueError):
                 custom_options.save([{"id": "x", "app_id": app_id, "definitions": ["-a"]}])
+
+    def test_the_frame_generation_preset_is_where_the_installed_version_put_it(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(custom_options.decky, "DECKY_USER_HOME", home):
+            def preset():
+                return next(item for item in custom_options.load() if item.get("preset") == "lsfg")
+            self.assertEqual((preset()["definitions"], preset()["other"]), (["~/.lsfg"], ["~/lsfg"]))
+            Path(home, "lsfg").write_text("")  # Version 0.14 and earlier.
+            self.assertEqual((preset()["definitions"], preset()["other"]), (["~/lsfg"], ["~/.lsfg"]))
+            self.assertTrue(custom_options.installed_presets()["lsfg"])
+            # A list saved then follows the update to 0.15, and nothing extra is stored.
+            custom_options.save(custom_options.load())
+            self.assertNotIn("other", self.path.read_text(encoding="utf-8"))
+            Path(home, ".lsfg").write_text("")
+            self.assertEqual(preset()["definitions"], ["~/.lsfg"])
+            custom_options.save([{"id": "preset-lsfg", "preset": "lsfg", "definitions": ["~/my-lsfg"]}])
+            self.assertEqual(custom_options.load(), [{"id": "preset-lsfg", "name": "", "definitions": ["~/my-lsfg"], "preset": "lsfg"}])
 
     def test_installed_presets_only_check_the_launcher_files(self):
         with tempfile.TemporaryDirectory() as home, patch.object(custom_options.decky, "DECKY_USER_HOME", home):

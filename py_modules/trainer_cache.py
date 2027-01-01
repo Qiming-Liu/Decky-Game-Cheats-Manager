@@ -34,14 +34,23 @@ def content_hashes(folder: Path, check=lambda: None) -> dict:
     return hashes
 
 
-def _trash_root(root: Path, create=False):
+def _is_entry(item: Path) -> bool:
+    return not item.is_symlink() and item.is_dir() and re.fullmatch(r"[0-9a-f]{32}", item.name) is not None
+
+
+def trash_root(root: Path, create=False):
     trash = root / TRASH_DIRECTORY
     if trash.is_symlink() or (trash.exists() and not trash.is_dir()):
         raise ValueError("The trainer trash path must be a regular folder.")
     if trash.exists():
         marker = trash / OWNER_RECORD
-        if marker.is_symlink() or read_json(marker) != OWNER:
+        if marker.is_symlink():
             raise ValueError("The trainer trash folder is not owned by this plugin.")
+        if read_json(marker) != OWNER:
+            # The marker was lost or damaged: written again where all else is this plugin's.
+            if any(item.name != OWNER_RECORD and not _is_entry(item) for item in trash.iterdir()):
+                raise ValueError("The trainer trash folder is not owned by this plugin.")
+            write_json(marker, OWNER)
     elif create:
         trash.mkdir()
         try:
@@ -53,11 +62,11 @@ def _trash_root(root: Path, create=False):
     return trash
 
 
-def _trash_items(trash: Path):
+def trash_items(trash: Path):
     if not trash.exists():
         return
     for item in trash.iterdir():
-        if item.is_symlink() or not item.is_dir() or not re.fullmatch(r"[0-9a-f]{32}", item.name):
+        if not _is_entry(item):
             continue
         record_path = item / TRASH_RECORD
         if record_path.is_symlink():
@@ -73,11 +82,11 @@ def migrate_legacy(root: Path):
     legacy = root / "trash"
     if legacy.is_symlink() or not legacy.is_dir():
         return
-    for item, _ in _trash_items(legacy):
+    for item, _ in trash_items(legacy):
         content = item / "content"
         if content.is_symlink() or not content.exists():
             continue
-        trash = _trash_root(root, create=True)
+        trash = trash_root(root, create=True)
         target = trash / item.name
         if not os.path.lexists(target):
             item.rename(target)
@@ -87,15 +96,15 @@ def cleanup_trash(root: Path):
     """Clean on startup or page opening; leave unrecognized user files untouched."""
     try:
         migrate_legacy(root)
-        trash = _trash_root(root)
-        for item, record in _trash_items(trash):
+        trash = trash_root(root)
+        for item, record in trash_items(trash):
             if time.time() - record["deleted_at"] >= TRASH_MAX_AGE:
                 try:
                     remove(item)
                 except OSError:
                     decky.logger.warning("Could not clean an expired trainer cache entry.")
-    except (OSError, ValueError):
-        decky.logger.warning("Could not inspect the trainer trash folder.")
+    except (OSError, ValueError) as error:
+        decky.logger.warning("Could not inspect the trainer trash folder: %s", error)
 
 
 def restore_trainer(root: Path, trainer: dict, app_ids: list[str], commit=None, check=lambda: None, destination=None):
@@ -105,8 +114,8 @@ def restore_trainer(root: Path, trainer: dict, app_ids: list[str], commit=None, 
     once a cached copy is found); otherwise it is the library root."""
     try:
         migrate_legacy(root)
-        trash = _trash_root(root)
-        for item, record in _trash_items(trash):
+        trash = trash_root(root)
+        for item, record in trash_items(trash):
             content = item / "content"
             if content.is_symlink() or not content.is_dir():
                 continue
@@ -150,7 +159,7 @@ def restore_trainer(root: Path, trainer: dict, app_ids: list[str], commit=None, 
 
 def store(root: Path, target: Path):
     migrate_legacy(root)
-    trash = _trash_root(root, create=True)
+    trash = trash_root(root, create=True)
     cached = trash / uuid.uuid4().hex
     cached.mkdir()
     try:
@@ -162,3 +171,9 @@ def store(root: Path, target: Path):
         # A failed move must preserve the original trainer.
         remove(cached)
         raise
+
+
+def remove_empty_trash(root: Path) -> None:
+    trash = root / TRASH_DIRECTORY
+    if trash.is_dir() and not trash.is_symlink() and [item.name for item in trash.iterdir()] == [OWNER_RECORD]:
+        remove(trash)

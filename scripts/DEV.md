@@ -91,7 +91,7 @@ with that Python on PATH and the existing generated core/vendor prerequisites; n
 keep readable development files. The packager stages an isolated copy, obfuscates
 JavaScript without property/global renaming, and excludes source maps.
 Python implementations ship as packed bytecode; Decky's required `main.py`
-contains only a loader. Packing is reversible and is not encryption.
+ships as it is in the repository. Packing is reversible and is not encryption.
 
 Project Python docstrings and line tables are removed recursively, and code
 filenames are relative to the plugin root. Assertions and `__debug__` behavior

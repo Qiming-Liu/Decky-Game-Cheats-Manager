@@ -1,6 +1,7 @@
 import { ConfirmModal, showModal } from "@decky/ui";
 import { confirmTableFile, getTableTrust, TableCode, TableTrustState } from "../utils/backend";
 import type { Translations } from "../utils/locales";
+import { showNote } from "./PanelNote";
 
 /** Whether a table still needs the player's confirmation, and what it can run; unknown when it cannot be checked. */
 export async function tableTrust(path: string): Promise<{ state: TableTrustState; code: TableCode[] | null } | undefined> {
@@ -20,21 +21,24 @@ export function tableCodeLines(t: Translations, code: TableCode[] | null): strin
 }
 
 /**
- * The confirmation dialog: true once the player agreed; the file name is then
- * recorded as confirmed. `opener` picks the window it opens in: from the Quick
- * Access menu that is the menu's own, so it is not hidden behind the game.
+ * Asks for the confirmation: true once the player agreed; the file name is then
+ * recorded as confirmed. On a page it is a dialog; from the Quick Access menu
+ * (`inPanel`) it is asked in the panel, see PanelNote.
  */
-export function askTable(t: Translations, path: string, code: TableCode[] | null, opener: EventTarget = window): Promise<boolean> {
-  const details = tableCodeLines(t, code);
+export function askTable(t: Translations, path: string, code: TableCode[] | null, inPanel = false): Promise<boolean> {
+  const content = <>
+    <div style={{ marginBottom: 8 }}>{t.importTableWarning}</div>
+    {tableCodeLines(t, code).map(line => <div key={line}>{line}</div>)}
+  </>;
   return new Promise(resolve => {
-    showModal(<ConfirmModal strTitle={t.importTableTitle}
-      strDescription={<>
-        <div style={{ marginBottom: 8 }}>{t.importTableWarning}</div>
-        {details.map(line => <div key={line}>{line}</div>)}
-      </>}
-      strOKButtonText={t.importTableOk} strCancelButtonText={t.cancel}
-      onOK={() => { void confirmTableFile(path).catch(() => {}).finally(() => resolve(true)); }}
-      onCancel={() => resolve(false)} />, opener);
+    const agree = () => confirmTableFile(path).then(() => {}, () => {}).finally(() => resolve(true));
+    const refuse = () => resolve(false);
+    if (inPanel) showNote({
+      title: t.importTableTitle, content, table: path,
+      confirm: { label: t.importTableOk, run: agree }, cancel: { label: t.cancel, run: refuse },
+    });
+    else showModal(<ConfirmModal strTitle={t.importTableTitle} strDescription={content}
+      strOKButtonText={t.importTableOk} strCancelButtonText={t.cancel} onOK={() => { void agree(); }} onCancel={refuse} />);
   });
 }
 

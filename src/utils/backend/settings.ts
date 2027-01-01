@@ -5,7 +5,7 @@ import type { CustomOption } from "../../domain/custom";
 
 export interface PluginSettings {
   allow_multiple: boolean; auto_attach: boolean; launch_delay: number; skip_launcher_check: boolean;
-  /** Write PROTON_LOG=1 next to a trainer command; on by default in test builds. */
+  /** Write PROTON_LOG next to a trainer command; on by default in test builds. */
   proton_log: boolean;
 }
 /** Seconds a game may run before its trainers start; the backend accepts the same list. */

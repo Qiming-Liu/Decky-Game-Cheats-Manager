@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import game_environment
+import launch_check
 import trainer_events
 
 
@@ -96,7 +97,7 @@ class GameEnvironmentTest(unittest.TestCase):
             (folder / "statm").write_text("10 5")
             (folder / "maps").write_bytes(b"")
         self.assertIsNotNone(game_environment.runtime("2334159533", [], proc))
-        self.assertEqual(trainer_events.steam_launches(proc), ["2334159533"])
+        self.assertEqual(launch_check.steam_launches(proc), ["2334159533"])
 
 
 if __name__ == "__main__":

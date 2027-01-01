@@ -64,7 +64,7 @@ export const parseLaunchOptionDefinition = (source: string): LaunchOptionDefinit
   }
 
   const [first, ...argv] = words;
-  if (first.includes("=")) return undefined;
+  if (first.includes("=") && !isFlagWord(first)) return undefined;
   const definition: LaunchOptionDefinition = isFlagWord(first)
     ? { kind: "argument", flag: first, argv }
     : { kind: "prefix", command: first, argv };

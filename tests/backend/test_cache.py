@@ -65,11 +65,35 @@ class CacheTest(LibraryCase):
         self.assertEqual(restored, self.library.resolve() / Path(original["path"]).name)
         self.assertEqual((legacy / "Trainer.exe").read_bytes(), b"user trainer")
 
+    def test_a_lost_or_damaged_marker_is_written_again(self):
+        _, cached, trainer = self._trash_download()
+        marker = cached.parent / trainer_cache.OWNER_RECORD
+        for damage in (marker.unlink, lambda: marker.write_text("{")):
+            damage()
+            trainer_library.cleanup_trash()
+            self.assertEqual(library_storage.read_json(marker), trainer_cache.OWNER)
+        marker.unlink()
+        folder = self.library / "Managed"
+        folder.mkdir()
+        (folder / "Trainer.exe").write_bytes(b"program")
+        library_storage.write_json(folder / library_storage.METADATA, {"schema_version": 1, "app_ids": ["42"]})
+        entry = trainer_library.scan()["trainers"][0]
+        trainer_library.delete(entry["id"], str(self.library), "42")
+        self.assertFalse(folder.exists())
+        self.assertIsNotNone(trainer_library.restore_trainer(trainer, ["42"]))
+
+    def test_an_empty_trash_without_a_marker_is_used(self):
+        trash = self.library / ".gcm-trash"
+        trash.mkdir()
+        self.assertEqual(trainer_cache.trash_root(self.library), trash)
+        self.assertEqual(library_storage.read_json(trash / trainer_cache.OWNER_RECORD), trainer_cache.OWNER)
+
     def test_unowned_hidden_trash_is_never_cleaned_or_used(self):
         trash = self.library / ".gcm-trash"
         trash.mkdir()
         item = trash / ("a" * 32)
         item.mkdir()
+        (trash / "notes.txt").write_text("someone else's")
         library_storage.write_json(item / trainer_cache.TRASH_RECORD, {
             "schema_version": 1, "deleted_at": time.time() - trainer_cache.TRASH_MAX_AGE - 1,
         })
@@ -108,17 +132,6 @@ class CacheTest(LibraryCase):
             asyncio.run(main.Plugin().cleanup_trash())
         self.assertFalse(cached.exists())
         signer.assert_not_called()
-
-    def test_trash_migration_preserves_age_and_restore_location(self):
-        _, cached, trainer = self._trash_download()
-        record = library_storage.read_json(cached / trainer_cache.TRASH_RECORD)
-        other = self.root / "new-library"
-        other.mkdir()
-        trainer_library.set_directory(str(other))
-        self.assertEqual(library_storage.read_json(other / ".gcm-trash" / cached.name / trainer_cache.TRASH_RECORD), record)
-        restored = trainer_library.restore_trainer(trainer, ["42"])
-        self.assertEqual(restored.parent, other.resolve())
-        self.assertEqual(list(self.library.iterdir()), [])
 
     def test_restore_conflict_does_not_replace_existing_files(self):
         original, cached, trainer = self._trash_download()

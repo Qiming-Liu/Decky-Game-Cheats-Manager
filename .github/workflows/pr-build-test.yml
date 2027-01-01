@@ -8,6 +8,8 @@ on:
     branches:
       - main
   workflow_dispatch:
+  # test-package.yml runs these checks before it packages.
+  workflow_call:
 
 jobs:
   frontend:
@@ -42,7 +44,7 @@ jobs:
         run: pnpm exec tsc --noEmit
 
       - name: Frontend unit tests
-        run: node --test tests/frontend/*.test.mjs tests/tooling/*.test.mjs
+        run: node --test tests/*.test.mjs tests/frontend/*.test.mjs tests/tooling/*.test.mjs
 
       - name: Build
         run: pnpm run build
@@ -69,6 +71,9 @@ jobs:
 
       - name: Vendor Python dependencies
         run: bash scripts/vendor_deps.sh
+
+      - name: Fetch 7-Zip
+        run: bash scripts/fetch_seven_zip.sh
 
       - name: Generate GCM core
         run: python scripts/build_gcm_core.py
@@ -102,6 +107,25 @@ jobs:
           path: |
             bin/gcm-start.exe
             bin/gcm-pipewait.dll
+
+  do-not-break:
+    name: Fixes that must stay
+    runs-on: ubuntu-latest
+    container: node:22-trixie
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Lua, MinGW-w64 and Wine
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends lua5.3 gcc-mingw-w64-x86-64 wine wine64 xvfb procps
+          npm install -g pnpm@9
+          pnpm install --frozen-lockfile
+
+      - name: Run tests/do-not-break.test.mjs
+        run: DO_NOT_BREAK=all node --test tests/do-not-break.test.mjs
 
   plugin-manifest:
     name: Validate plugin.json

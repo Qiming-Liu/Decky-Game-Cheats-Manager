@@ -1,7 +1,7 @@
 import timing from "./data/timing.json";
-import { readLaunchDetails } from "./domain/steam";
-import { launcherPrograms, trainerCommand } from "./domain/trainerCommand";
-import { checkTrainerLaunch, getGameWindow, getLauncher, getTrainerStatus, logFrontend } from "./utils/backend";
+import { readLaunchDetails, readLaunchOptions } from "./domain/steam";
+import { runsLauncher, startedPrograms, trainerCommand } from "./domain/trainerCommand";
+import { checkTrainerLaunch, cleanProtonLogs, getGameWindow, getLauncher, getTrainerStatus, logFrontend } from "./utils/backend";
 
 // A trainer or Cheat Engine that opens after the game can take the screen.
 // For a while after the start, the game is put back in front the first time
@@ -50,6 +50,8 @@ function keepGameInFront(appId: string, programs: string[]) {
 // backend is asked only when Steam's focused window of the app changes (the
 // player picked another window), and now and then in case Steam missed one.
 const dialogWatchers = new Map<string, () => void>();
+// Programs started beside a running game (startInGame) are followed the same way.
+const startedBeside = new Map<string, string[]>();
 
 /** The window Steam shows for the app, or undefined where this Steam build does not say. */
 function steamFocus(appId: string): number | undefined {
@@ -60,8 +62,16 @@ function steamFocus(appId: string): number | undefined {
   }
 }
 
-function followTrainerDialogs(appId: string, programs: string[]) {
+/** Follows the message boxes of a program started beside the running game too. */
+export async function followStartedBeside(appId: string, path: string) {
+  const [options, launcher] = await Promise.all([readLaunchOptions(appId), getLauncher()]);
+  startedBeside.set(appId, [...new Set([...startedBeside.get(appId) ?? [], path])]);
+  followTrainerDialogs(appId, startedPrograms(trainerCommand(options, launcher.home), launcher.path, ...launcher.legacy));
+}
+
+function followTrainerDialogs(appId: string, launched: string[]) {
   dialogWatchers.get(appId)?.();
+  const programs = [...launched, ...startedBeside.get(appId) ?? []];
   let shown = 0, back = 0, waiting = false, busy = false, failed = false;
   let trainerFront = true, seenFocus: number | undefined, askedAt = 0;
   const logged = new Set<number>();
@@ -118,7 +128,8 @@ async function report(appId: string, launched = false) {
     // getLauncher, not getLauncherPaths: every game start also brings the
     // script up to date (such as Steam's language for Cheat Engine).
     const [details, launcher] = await Promise.all([readLaunchDetails(appId), getLauncher()]);
-    const programs = launcherPrograms(trainerCommand(details.options, launcher.home), launcher.path, ...launcher.legacy);
+    const command = trainerCommand(details.options, launcher.home), scripts = [launcher.path, ...launcher.legacy];
+    const programs = startedPrograms(command, ...scripts);
     if (!programs.length) {
       // A game can report another Steam ID than the shortcut that started it;
       // Steam's reaper still names the app that was launched.
@@ -136,7 +147,7 @@ async function report(appId: string, launched = false) {
     }
     keepGameInFront(appId, programs);
     followTrainerDialogs(appId, programs);
-    const result = await checkTrainerLaunch(appId, programs, details.compatTool);
+    const result = await checkTrainerLaunch(appId, programs, details.compatTool, runsLauncher(command, ...scripts));
     if (!result.success) logFrontend("warning", `Checking the trainer launch for app ${appId} failed`, result.error);
   } catch (error) {
     logFrontend("warning", `Checking the trainer launch for app ${appId} failed`, error);
@@ -148,14 +159,17 @@ export default function watchTrainerLaunches(): () => void {
   try {
     const subscription = SteamClient.GameSessions.RegisterForAppLifetimeNotifications(notification => {
       const appId = String(notification.unAppID);
-      if (notification.bRunning) void report(appId);
-      else dialogWatchers.get(appId)?.();
+      startedBeside.delete(appId);
+      if (notification.bRunning) { void report(appId); return; }
+      dialogWatchers.get(appId)?.();
+      void cleanProtonLogs().catch(error => logFrontend("warning", "Cleaning up Proton logs failed", error));
     });
     return () => {
       subscription.unregister();
       for (const timer of timers) window.clearInterval(timer);
       timers.clear();
       for (const stop of [...dialogWatchers.values()]) stop();
+      startedBeside.clear();
     };
   } catch (error) {
     logFrontend("warning", "Following game starts failed", error);

@@ -8,7 +8,8 @@ export const getGameWindow = callable<[app_id: string, programs: string[]],
     dialog_in_front?: boolean; hidden_dialog?: number; trainer_windows?: number[] }>("get_game_window");
 
 /** Records in the log how the game's trainers started, once the starter has followed them. */
-export const checkTrainerLaunch = callable<[app_id: string, programs: string[], compat_tool: string], { success: boolean; error?: string }>(
+export const checkTrainerLaunch = callable<[app_id: string, programs: string[], compat_tool: string, through_launcher: boolean],
+  { success: boolean; error?: string }>(
   "check_trainer_launch");
 
 /** One thing a started program did, as the starter saw it (py_modules/trainer_events.py). */
@@ -36,6 +37,12 @@ export interface TrainerStatus {
   /** For an unknown game: the app IDs Steam's reapers run now (a game may report another Steam ID than its shortcut's). */
   reapers?: string[];
 }
+
+/** Starts a program beside a game that already runs. */
+export const startInGame = callable<[app_id: string, path: string], { success: boolean; error?: string }>("start_in_game");
+
+/** Starts Cheat Engine without a table beside a game that already runs; `path` is the program started. */
+export const startCheatEngineInGame = callable<[app_id: string], { success: boolean; error?: string; path?: string }>("start_cheat_engine");
 
 /** Facts about what a game runs on (py_modules/game_environment.py); the panel words what they mean as hints. */
 export interface GamePrelaunch {
@@ -119,8 +126,7 @@ export const getTableTrust = callable<[path: string],
 export const confirmTableFile = callable<[path: string], { success: boolean; error?: string }>("confirm_table");
 export const getTable = callable<[path: string],
   { success: boolean; error?: string; table?: string; entries?: TableEntry[]; code?: TableCode[] }>("get_table");
-export const tableSession = callable<[action: "start" | "stop", table: string, app_id: string],
-  { success: boolean; error?: string }>("table_session");
+export const openTableSession = callable<[table: string], { success: boolean; error?: string }>("open_table_session");
 /** A process in Cheat Engine's own list (inside Proton): Windows process ID and name. */
 export interface GameProcess { pid: number; name: string; window: boolean; launched: boolean; memory: number }
 export const getGameProcesses = callable<[app_id: string, programs: string[], table: string],

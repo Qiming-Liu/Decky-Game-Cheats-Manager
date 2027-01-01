@@ -37,8 +37,7 @@ ATTACH_CLUE_SECONDS = 600
 CLUE_ALONE = 60
 # A running bridge rewrites its state when it changes and at least every five
 # seconds (it carries the time). An older state was left by an earlier game
-# session that ended without the panel cleaning up, and its process ID means
-# nothing now.
+# session, and its process ID means nothing now.
 STATE_FRESH = 10
 _lock = threading.Lock()
 _last_sent = 0
@@ -59,29 +58,22 @@ def runtime_dir(table: str) -> Path:
     return Path(library_settings.directory()).resolve() / RUNTIME
 
 
-def start(table: str) -> None:
-    """Begins a session: old commands and state are dropped."""
+def start(table: str, keep_live: bool = False) -> None:
+    """Begins a session: old commands and state are dropped.
+
+    With `keep_live` those of a Cheat Engine that still reports are kept: the
+    panel opens and closes many times in one session, and a command sent just
+    before must still arrive."""
     with _lock:
+        current = state(table) if keep_live else None
+        if current and current["age"] <= STATE_FRESH:
+            return
         folder = runtime_dir(table)
         folder.mkdir(exist_ok=True)
         (folder / COMMANDS).write_text("", encoding="utf-8")
         try:
             (folder / STATE).unlink()
         except FileNotFoundError:
-            pass
-
-
-def stop(table: str) -> None:
-    """Ends a session: the bridge's own files go, and the folder when nothing else is in it."""
-    with _lock:
-        folder = runtime_dir(table)
-        if not folder.is_dir() or folder.is_symlink():
-            return
-        for name in (COMMANDS, STATE, STATE + ".tmp"):
-            (folder / name).unlink(missing_ok=True)
-        try:
-            folder.rmdir()
-        except OSError:
             pass
 
 

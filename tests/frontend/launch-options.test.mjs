@@ -232,6 +232,16 @@ test("launcher commands pass programs in order as Windows paths and read back", 
   }
 });
 
+test("a program whose path cmd would split has a space before it, and reads back without", () => {
+  const { launcherCommand, launcherPrograms, launcherCheatEngine } = loadDomain();
+  const script = "/lib/.gcm.bat";
+  const programs = ["/lib/A&B/x,y.exe", "/games/M=N/o^p.exe", "/lib/ first/a.exe", "/lib/Tom & Jerry/T&J.exe", "/lib/plain.exe"];
+  const written = launcherCommand(script, [...programs, "/lib/t;1.ct"], "/lib/CE&7/Cheat Engine.exe");
+  assert.equal(written, `${script} --ce 'CE&7\\Cheat Engine.exe' ' A&B\\x,y.exe' ' Z:\\games\\M=N\\o^p.exe' '  first\\a.exe' 'Tom & Jerry\\T&J.exe' plain.exe ' t;1.ct'`);
+  assert.deepEqual([...launcherPrograms(written, script)], [...programs, "/lib/t;1.ct"]);
+  assert.equal(launcherCheatEngine(written, script), "/lib/CE&7/Cheat Engine.exe");
+});
+
 test("a command path matches whether written with ~, $HOME or the home directory itself", () => {
   const { setOptionEnabled, isOptionEnabled, unrecognized, LaunchOptions } = loadDomain();
   const context = { home: "/home/deck" };
@@ -265,6 +275,19 @@ test("one saved option may hold several words", () => {
   assert.equal(on, "A=1 %command% -novid -console");
   assert.equal(isOptionEnabled(on, option), true);
   assert.equal(setOptionEnabled(on, option, false), "");
+});
+
+test("a preset whose tool moved is found in its old place and written in the new one", () => {
+  const { setOptionEnabled, isOptionEnabled, isOptionOutdated, unrecognized } = loadDomain();
+  const lsfg = { id: "preset-lsfg", name: "", preset: "lsfg", definitions: ["~/.lsfg"], other: ["~/lsfg"] };
+  const old = "A=1 ~/lsfg gamemoderun %command% -novid";
+  assert.ok(isOptionEnabled(old, lsfg) && isOptionOutdated(old, lsfg));
+  assert.deepEqual([...unrecognized(old, [lsfg])], ["A=1", "gamemoderun", "-novid"]);
+  assert.equal(setOptionEnabled(old, lsfg, false), "A=1 gamemoderun %command% -novid");
+  const today = setOptionEnabled(old, lsfg, true);
+  assert.ok(today.includes("~/.lsfg") && !today.includes("~/lsfg "), today);
+  assert.ok(isOptionEnabled(today, lsfg) && !isOptionOutdated(today, lsfg));
+  assert.equal(setOptionEnabled("", lsfg, true), "~/.lsfg %command%");
 });
 
 test("wrappers are chained without -- and each one is turned off alone", () => {
@@ -368,10 +391,60 @@ test("PROTON_LOG goes with the trainers and only the plugin's own value leaves a
   // The domain runs in its own context; copy results into plain objects of this one.
   const setProtonLog = (...args) => ({ ...run(...args) });
   const on = setProtonLog("MANGOHUD=1 %command%", true, false);
-  assert.deepEqual(on, { value: "MANGOHUD=1 PROTON_LOG=1 %command%", owned: true });
+  assert.deepEqual(on, { value: "MANGOHUD=1 PROTON_LOG=-unwind %command%", owned: true });
+  assert.deepEqual(setProtonLog(on.value, true, true), { value: on.value, owned: true });
+  // The value earlier versions wrote is brought up to date, or taken out.
+  assert.deepEqual(setProtonLog("MANGOHUD=1 PROTON_LOG=1 %command%", true, true), on);
+  assert.deepEqual(setProtonLog("ZED=1 PROTON_LOG=1 %command%", false, true), { value: "ZED=1 %command%", owned: false });
   assert.deepEqual(setProtonLog(on.value, false, true), { value: "MANGOHUD=1 %command%", owned: false });
   // Someone else's value stays, whatever the setting says.
   assert.deepEqual(setProtonLog("PROTON_LOG=1 %command%", true, false), { value: "PROTON_LOG=1 %command%", owned: false });
   assert.deepEqual(setProtonLog("PROTON_LOG=1 %command%", false, false), { value: "PROTON_LOG=1 %command%", owned: false });
   assert.deepEqual(setProtonLog("PROTON_LOG=0 %command%", false, true), { value: "PROTON_LOG=0 %command%", owned: false });
+});
+
+test("the log written with a trainer shows as on in the common settings", () => {
+  const { readCommon } = loadDomain();
+  for (const [value, on, occupied] of [["1", true, false], ["-unwind", true, false], ["+relay", false, true]]) {
+    const state = readCommon(`PROTON_LOG=${value} %command%`);
+    assert.deepEqual([state.toggles.log, state.occupied.log], [on, occupied], value);
+  }
+});
+
+test("launch options written for an earlier trainer folder follow the library to its one place", async () => {
+  const { followLibrary, setTrainerCommand, launcherCommand, launcherPrograms, launcherCheatEngine, trainerCommand } = loadDomain();
+  const home = "/home/deck", script = "/home/deck/DeckyGCM/.gcm.bat", old = "/run/media/deck/SD/GCM";
+  const launcher = { path: script, legacy: ["/home/deck/homebrew/settings/DeckyGCM/launch.bat", `${old}/.gcm.bat`], home };
+  const locate = async paths => paths.map(path => path.replace(old, "/home/deck/DeckyGCM"));
+  const written = (from, programs, engine) => setTrainerCommand("MANGOHUD=1 %command% -windowed", launcherCommand(from, programs, engine), [], { home });
+  const table = await followLibrary(written(`${old}/.gcm.bat`, [`${old}/G (42)/T/a b.exe`, `${old}/G (42)/T/t.ct`], `${old}/CE/Cheat Engine.exe`), launcher, locate);
+  const command = trainerCommand(table, home);
+  assert.deepEqual([...launcherPrograms(command, script)], ["/home/deck/DeckyGCM/G (42)/T/a b.exe", "/home/deck/DeckyGCM/G (42)/T/t.ct"]);
+  assert.equal(launcherCheatEngine(command, script), "/home/deck/DeckyGCM/CE/Cheat Engine.exe");
+  assert.ok(table.startsWith("MANGOHUD=1 ") && table.endsWith("%command% -windowed"), table);
+  assert.ok(!table.includes(old), table);
+  // A program that stays where it is still gets the current launcher, which is not deleted with the old folder.
+  const outside = await followLibrary(written(`${old}/.gcm.bat`, ["/home/deck/Downloads/x.exe"]), launcher, async paths => paths);
+  assert.deepEqual([...launcherPrograms(trainerCommand(outside, home), script)], ["/home/deck/Downloads/x.exe"]);
+  // Nothing to change: already here, no trainers, or another tool's command.
+  assert.equal(await followLibrary(written(script, ["/home/deck/DeckyGCM/x.exe"]), launcher, locate), undefined);
+  assert.equal(await followLibrary("MANGOHUD=1 %command%", launcher, locate), undefined);
+  assert.equal(await followLibrary("PROTON_REMOTE_DEBUG_CMD='tool --flag' %command%", launcher, locate), undefined);
+});
+
+test("%command% inside a longer word is left alone", () => {
+  const { LaunchOptions, setTrainerCommand } = loadDomain();
+  for (const source of [`eval $(echo "%command%" | sed 's/Launcher/Game/')`, `bash -c 'exec "%command%"'`]) {
+    assert.equal(LaunchOptions.parse(source).editable, false, source);
+    assert.throws(() => setTrainerCommand(source, "/home/deck/Trainer.exe"), /cannot be edited safely/);
+  }
+  assert.equal(LaunchOptions.parse(`bash -c 'exec "$@"' -- %command%`).editable, true);
+});
+
+test("a command the plugin did not write is searched for the programs it names", () => {
+  const { startedPrograms, launcherCommand } = loadDomain();
+  const script = "/home/deck/DeckyGCM/.gcm.bat";
+  assert.deepEqual([...startedPrograms(`/home/deck/run.sh "Z:\\\\t\\\\Dragon's Trainer.exe" --quiet`, script)], ["Z:\\t\\Dragon's Trainer.exe"]);
+  assert.deepEqual([...startedPrograms("/home/deck/run.sh --quiet", script)], []);
+  assert.deepEqual([...startedPrograms(launcherCommand(script, ["/home/deck/DeckyGCM/T/a.exe"]), script)], ["/home/deck/DeckyGCM/T/a.exe"]);
 });

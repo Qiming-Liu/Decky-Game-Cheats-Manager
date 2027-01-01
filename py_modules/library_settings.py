@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 
 import decky
@@ -21,37 +22,19 @@ TRAINER_EXTENSIONS = PROGRAM_EXTENSIONS | TABLE_EXTENSIONS
 LOCK = threading.RLock()
 
 
-# (path, inode, size, mtime) of the settings file and the directory read from it.
-_directory_cache: tuple[tuple, str] | None = None
-
-
 def directory() -> str:
-    """The library folder, read again only when the settings file changes.
-
-    Polls call this every second, so it takes no lock: a migration holds LOCK
-    while it copies the whole library, and waiting for it would stall them.
-    Library transactions hold LOCK themselves around their own reads, so they
-    never see a folder change halfway; a poll may see the old folder until the
-    migration saves the new one."""
-    global _directory_cache
-    path = SETTINGS_PATH
-    try:
-        info = os.stat(path)
-        key = (path, info.st_ino, info.st_size, info.st_mtime_ns)
-    except OSError:
-        key = None
-    cached = _directory_cache
-    if key is not None and cached is not None and cached[0] == key:
-        return cached[1]
-    value = read_json(path).get("directory")
-    value = value if isinstance(value, str) and value.strip() else DEFAULT_DIRECTORY
-    if key is not None:
-        _directory_cache = (key, value)
-    return value
+    """The library folder, the same for everyone."""
+    return DEFAULT_DIRECTORY
 
 
-def save_directory(path: str) -> None:
-    write_json(SETTINGS_PATH, {**read_json(SETTINGS_PATH), "directory": path})
+def earlier_directory() -> str:
+    """The folder chosen in a version that could change it, until library_move is done with it; or ""."""
+    settings = read_json(SETTINGS_PATH)
+    moving = settings.get("moving")
+    value = moving.get("from") if isinstance(moving, dict) else settings.get("directory")
+    if not isinstance(value, str) or not value.strip() or os.path.realpath(value) == os.path.realpath(directory()):
+        return ""
+    return os.path.realpath(value)
 
 
 def links() -> list[dict]:
@@ -60,6 +43,11 @@ def links() -> list[dict]:
         return []
     return [item for item in value if isinstance(item, dict) and isinstance(item.get("path"), str)
             and is_app_id(item.get("app_id")) and isinstance(item.get("game_name", ""), str)]
+
+
+def passable(path: str) -> bool:
+    """Whether the launcher script can be given the path (trainerCommand.ts has the same rule)."""
+    return path.startswith("/") and not re.search(r'[\x00-\x1f:%"\\]', path)
 
 
 def link_id(link: dict) -> str:

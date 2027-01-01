@@ -31,8 +31,14 @@
  * its window and a few seconds more. The game then starts once the trainer
  * already waits for it.
  *
+ * With GCM_GAME_RUNNING set (py_modules/running_start.py) the game runs already:
+ * it is never held, and only message boxes go to .gcm-events.log, as "box", so
+ * that one hidden behind the trainer can be brought forward.
+ *
  * Before a trainer starts, FLiNG records of game processes left by trainers
- * that wineserver closed are emptied (see clear_stale_trainer_records).
+ * that wineserver closed are emptied (see clear_stale_trainer_records); before
+ * Cheat Engine starts, the names it kept from an earlier session go
+ * (clear_stale_names).
  *
  * A second argument is passed on to the program: the table Cheat Engine opens.
  * With --ce on ARM64 Wine, its 64-bit executable starts suspended so the
@@ -61,6 +67,12 @@
 #define CE_CONTEXT_NAME L".gcm-ce-context.dll"
 #define CE_PATH_VARIABLE L"GCM_CE_PATH"
 #define CE_TABLE_VARIABLE L"GCM_CE_TABLE"
+#define GAME_RUNNING_VARIABLE L"GCM_GAME_RUNNING"
+/* Starts of a program that hangs while it loads its library, and how long each may take: two seconds are normal on ARM. */
+#define START_ATTEMPTS 3
+#define LOAD_PATIENCE 8000
+#define LAST_PATIENCE 15000
+#define GAVE_UP 2
 #define HOOK_ATTEMPTS 5
 /* The plugin empties the log after reading it; this only bounds a log nobody reads. */
 #define LOG_LIMIT (256 * 1024)
@@ -82,9 +94,12 @@
 typedef LONG(NTAPI *set_information_process)(HANDLE, ULONG, PVOID, ULONG);
 typedef LONG(NTAPI *process_call)(HANDLE);
 typedef BOOL(WINAPI *is_wow64_process2)(HANDLE, USHORT *, USHORT *);
+typedef LONG(NTAPI *rtl_process_machines)(HANDLE, USHORT *, USHORT *);
 
 static WCHAR log_path[MAX_PATH + 32];
 static WCHAR events_path[MAX_PATH + 32];
+/* The program joins a game that runs already; its watcher inherits the variable. */
+static BOOL game_running;
 
 /* `path` becomes the file `name` beside this program, or empty. */
 static void beside_self(WCHAR *path, const WCHAR *name)
@@ -102,6 +117,7 @@ static void beside_self(WCHAR *path, const WCHAR *name)
 static void init_log(void)
 {
     beside_self(log_path, LOG_NAME);
+    game_running = GetEnvironmentVariableW(GAME_RUNNING_VARIABLE, NULL, 0) != 0;
     beside_self(events_path, EVENTS_NAME);
 }
 
@@ -159,6 +175,10 @@ static void log_line(const WCHAR *format, ...)
 static void event(const WCHAR *kind, DWORD pid, const WCHAR *program, const WCHAR *format, ...)
 {
     WCHAR detail[DIALOG_TEXT + 256];
+    if (game_running) {
+        if (lstrcmpW(kind, L"dialog") != 0) return;
+        kind = L"box";
+    }
     va_list args;
     va_start(args, format);
     int length = _vsnwprintf(detail, ARRAYSIZE(detail) - 1, format, args);
@@ -209,13 +229,22 @@ static const WCHAR *machine_name(USHORT machine)
     }
 }
 
-/* The program's architecture and the system's, as Wine reports them. */
-static void log_machine(HANDLE process, DWORD pid)
+/* The program's architecture and the system's. ntdll is asked first: DroidDeck's
+ * Proton has IsWow64Process2 tell x64 programs that an ARM64 system is x64. */
+static BOOL process_machines(HANDLE process, USHORT *own, USHORT *native)
 {
+    rtl_process_machines ask = (rtl_process_machines)(void (*)(void))GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"), "RtlWow64GetProcessMachines");
+    if (ask) return ask(process, own, native) >= 0;
     is_wow64_process2 query = (is_wow64_process2)(void (*)(void))GetProcAddress(
         GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    return query && query(process, own, native);
+}
+
+static void log_machine(HANDLE process, DWORD pid)
+{
     USHORT own = 0, native = 0;
-    if (query && query(process, &own, &native))
+    if (process_machines(process, &own, &native))
         log_line(L"pid %lu runs as %ls on %ls", pid, machine_name(own), machine_name(native));
 }
 
@@ -247,8 +276,8 @@ static DWORD file_offset(const IMAGE_SECTION_HEADER *sections, WORD count, DWORD
     return 0;
 }
 
-/* True for a 64-bit program whose own imports name WaitNamedPipeW. */
-static BOOL waits_for_pipes(const WCHAR *path)
+/* True for a 64-bit program whose own imports name WaitNamedPipeW, or for any 64-bit program with `any`. */
+static BOOL waits_for_pipes(const WCHAR *path, BOOL any)
 {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
@@ -259,6 +288,10 @@ static BOOL waits_for_pipes(const WCHAR *path)
         || !read_at(file, dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE
         || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
         goto done;
+    if (any) {
+        found = TRUE;
+        goto done;
+    }
     WORD count = nt.FileHeader.NumberOfSections;
     if (count == 0 || count > 96) goto done;
     IMAGE_SECTION_HEADER sections[96];
@@ -300,10 +333,8 @@ static BOOL arm64_wine(void)
 {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (!GetProcAddress(ntdll, "wine_get_version")) return FALSE;
-    is_wow64_process2 query = (is_wow64_process2)(void (*)(void))GetProcAddress(
-        GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
     USHORT own = 0, native = 0;
-    return query && query(GetCurrentProcess(), &own, &native) && native == 0xaa64;
+    return process_machines(GetCurrentProcess(), &own, &native) && native == 0xaa64;
 }
 
 /* One of Cheat Engine's own builds beside PATH (its launcher stub or another build). */
@@ -325,7 +356,7 @@ static BOOL environment_path(const WCHAR *name, WCHAR *value)
     return length > 0 && length < MAX_PATH;
 }
 
-static BOOL load_ce_context(HANDLE process, DWORD pid)
+static BOOL load_ce_context(HANDLE process, DWORD pid, DWORD patience)
 {
     WCHAR library[MAX_PATH];
     DWORD length = GetModuleFileNameW(NULL, library, MAX_PATH);
@@ -345,7 +376,7 @@ static BOOL load_ce_context(HANDLE process, DWORD pid)
     if (remote && WriteProcessMemory(process, remote, library, size, NULL))
         thread = CreateRemoteThread(process, NULL, 0, load, remote, 0, NULL);
     DWORD error = thread ? 0 : GetLastError();
-    DWORD waited = thread ? WaitForSingleObject(thread, 15000) : WAIT_FAILED;
+    DWORD waited = thread ? WaitForSingleObject(thread, patience) : WAIT_FAILED;
     BOOL loaded = waited == WAIT_OBJECT_0 && has_module(process, library);
     if (thread) CloseHandle(thread);
     /* A timed-out loader may still use its argument; terminating the suspended
@@ -359,42 +390,46 @@ static BOOL load_ce_context(HANDLE process, DWORD pid)
 /*
  * Loads .gcm-pipewait.dll into the started program. The program needs a
  * moment to initialize first, so this tries a few times; the library itself
- * refuses to stay when it finds nothing to patch.
+ * refuses to stay when it finds nothing to patch. SUSPENDED: the program has
+ * not run yet, so one attempt at once is enough. Returns whether it is loaded
+ * or not needed; `stuck` is set when the program did not finish loading it.
  */
-static void lengthen_pipe_waits(HANDLE process, DWORD pid, const WCHAR *path)
+static BOOL lengthen_pipe_waits(HANDLE process, DWORD pid, const WCHAR *path, BOOL suspended, DWORD patience, BOOL *stuck)
 {
     WCHAR library[MAX_PATH];
     DWORD length = GetModuleFileNameW(NULL, library, MAX_PATH);
-    if (!length || length >= MAX_PATH) return;
+    if (!length || length >= MAX_PATH) return TRUE;
     WCHAR *name = library + length;
     while (name > library && name[-1] != L'\\' && name[-1] != L'/') name--;
-    if (name - library + ARRAYSIZE(PIPE_WAIT_NAME) > MAX_PATH) return;
+    if (name - library + ARRAYSIZE(PIPE_WAIT_NAME) > MAX_PATH) return TRUE;
     lstrcpyW(name, PIPE_WAIT_NAME);
-    if (GetFileAttributesW(library) == INVALID_FILE_ATTRIBUTES || !waits_for_pipes(path)) return;
+    /* On ARM every 64-bit trainer needs it, or its changes to the game's code go unnoticed (gcm_code_notice.h). */
+    if (GetFileAttributesW(library) == INVALID_FILE_ATTRIBUTES || !waits_for_pipes(path, suspended)) return TRUE;
 
     LPTHREAD_START_ROUTINE load = (LPTHREAD_START_ROUTINE)(void (*)(void))GetProcAddress(
         GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
     SIZE_T size = (lstrlenW(library) + 1) * sizeof(WCHAR);
     DWORD error = 0;
-    for (int attempt = 1; attempt <= HOOK_ATTEMPTS; attempt++) {
-        Sleep(300);
-        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return;
+    for (int attempt = 1; attempt <= (suspended ? 1 : HOOK_ATTEMPTS); attempt++) {
+        if (!suspended) Sleep(300);
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return TRUE;
         void *remote = VirtualAllocEx(process, NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         HANDLE thread = NULL;
         if (remote && WriteProcessMemory(process, remote, library, size, NULL))
             thread = CreateRemoteThread(process, NULL, 0, load, remote, 0, NULL);
         error = thread ? 0 : GetLastError();
-        if (thread) {
-            WaitForSingleObject(thread, 10000);
-            CloseHandle(thread);
-        }
-        if (remote) VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        DWORD waited = thread ? WaitForSingleObject(thread, patience) : WAIT_FAILED;
+        *stuck = waited == WAIT_TIMEOUT;
+        if (thread) CloseHandle(thread);
+        /* A loader that is still busy may yet read its argument. */
+        if (remote && waited != WAIT_TIMEOUT) VirtualFreeEx(process, remote, 0, MEM_RELEASE);
         if (thread && has_module(process, library)) {
-            log_line(L"pid %lu waits longer for its pipes (attempt %d)", pid, attempt);
-            return;
+            log_line(L"pid %lu waits longer for its pipes (attempt %d%ls)", pid, attempt, suspended ? L", before it ran" : L"");
+            return TRUE;
         }
     }
     log_line(L"could not lengthen the pipe waits of pid %lu: error %lu", pid, error);
+    return FALSE;
 }
 
 /* Whether the process `pid` recorded in `file` as `name` (may be empty) is gone,
@@ -458,7 +493,36 @@ static void clear_stale_trainer_records(void)
     FindClose(search);
 }
 
-static void start_watcher(DWORD pid, const WCHAR *path)
+/* Whether a Cheat Engine runs in this prefix. */
+static BOOL cheat_engine_runs(void)
+{
+    BOOL found = FALSE;
+    PROCESSENTRY32W entry = {.dwSize = sizeof(entry)};
+    HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (list == INVALID_HANDLE_VALUE) return TRUE;
+    for (BOOL more = Process32FirstW(list, &entry); more && !found; more = Process32NextW(list, &entry))
+        found = !_wcsnicmp(entry.szExeFile, L"cheatengine-", 12);
+    CloseHandle(list);
+    return found;
+}
+
+/* Cheat Engine writes the names a table's scripts make, with their addresses, to
+ * %TEMP%\Cheat Engine Symbols\cesymbols.xml, by the game's process ID and name,
+ * for other Cheat Engines on the same game. In a new wineserver the game often has
+ * the same ID again. Cheat Engine then takes the last session's addresses for this
+ * one's: the speed hack believes it is in place and does nothing, and a script can
+ * write to memory that is something else now. Without a running Cheat Engine the
+ * file belongs to nobody. */
+static void clear_stale_names(void)
+{
+    WCHAR file[MAX_PATH + 48];
+    DWORD length = GetTempPathW(MAX_PATH, file);
+    if (!length || length >= MAX_PATH || cheat_engine_runs()) return;
+    lstrcatW(file, L"Cheat Engine Symbols\\cesymbols.xml");
+    if (DeleteFileW(file)) log_line(L"cleared the names Cheat Engine kept from an earlier session");
+}
+
+static void start_watcher(HANDLE program, DWORD pid, const WCHAR *path)
 {
     WCHAR self[MAX_PATH];
     DWORD length = GetModuleFileNameW(NULL, self, MAX_PATH);
@@ -473,6 +537,10 @@ static void start_watcher(DWORD pid, const WCHAR *path)
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION started;
     if (CreateProcessW(self, command, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &startup, &started)) {
+        /* A handle of its own, never used: a program that ends before the watcher looks for it
+         * can still be opened by its pid then, and its exit code read. */
+        HANDLE kept;
+        DuplicateHandle(GetCurrentProcess(), program, started.hProcess, &kept, 0, FALSE, DUPLICATE_SAME_ACCESS);
         CloseHandle(started.hThread);
         CloseHandle(started.hProcess);
     } else {
@@ -721,10 +789,11 @@ static int hold_game(HANDLE trainer, DWORD pid, const WCHAR *name)
  * are followed in its place.
  *
  * A program that ends later may have started itself again: a FLiNG trainer
- * stuck on an error does that when its game exits. That copy is not a system
- * process and would keep the game running in Steam, so with `restart` only a
- * child running the same program is taken, and it is made a system process
- * like the first one.
+ * stuck on an error does that when its game exits. With `restart` only a child
+ * running the same program is taken.
+ *
+ * Neither is a system process by itself and would keep the game running in
+ * Steam, so both are made one like the first program.
  */
 static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
 {
@@ -736,24 +805,24 @@ static void follow_children(DWORD pid, const WCHAR *name, BOOL restart)
     for (BOOL more = Process32FirstW(snapshot, &entry); more && followed < 4; more = Process32NextW(snapshot, &entry)) {
         if (entry.th32ParentProcessID != pid || entry.th32ProcessID == GetCurrentProcessId()) continue;
         if (restart && lstrcmpiW(entry.szExeFile, name) != 0) continue;
-        DWORD access = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | (restart ? PROCESS_SET_INFORMATION : 0);
-        HANDLE child = OpenProcess(access, FALSE, entry.th32ProcessID);
+        HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, FALSE,
+                                   entry.th32ProcessID);
         if (!child) continue;
         WCHAR image[MAX_PATH];
         DWORD size = ARRAYSIZE(image);
         if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT && !wine_program(child)
             && QueryFullProcessImageNameW(child, 0, image, &size)) {
+            const WCHAR *system = make_system(child) == 0 ? L"yes" : L"failed";
             if (restart) {
-                LONG status = make_system(child);
                 log_line(L"%ls (pid %lu) started itself again as pid %lu (system process: %ls)", name, pid,
-                         entry.th32ProcessID, status == 0 ? L"yes" : L"failed");
+                         entry.th32ProcessID, system);
             } else {
-                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu)", name, pid, entry.szExeFile,
-                         entry.th32ProcessID);
+                log_line(L"%ls (pid %lu) handed over to %ls (pid %lu, system process: %ls)", name, pid,
+                         entry.szExeFile, entry.th32ProcessID, system);
             }
             event(L"handoff", pid, name, L"%lu %ls", entry.th32ProcessID, entry.szExeFile);
             /* A copy is not watched: the watcher would hold the next game for it again. */
-            if (!restart) start_watcher(entry.th32ProcessID, image);
+            if (!restart) start_watcher(child, entry.th32ProcessID, image);
             followed++;
         }
         CloseHandle(child);
@@ -778,6 +847,28 @@ static ULONGLONG since(ULONGLONG start)
     return now > start ? now - start : 0;
 }
 
+/* A console program's window belongs to Wine's conhost.exe, which the program starts.
+ * Left an ordinary process, it would keep the game running in Steam. */
+static BOOL adopt_console(DWORD pid)
+{
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return FALSE;
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    BOOL adopted = FALSE;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !adopted; more = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ParentProcessID != pid || lstrcmpiW(entry.szExeFile, L"conhost.exe") != 0) continue;
+        HANDLE console = OpenProcess(PROCESS_SET_INFORMATION, FALSE, entry.th32ProcessID);
+        if (!console) continue;
+        adopted = make_system(console) == 0;
+        log_line(L"pid %lu has a console window, pid %lu (system process: %ls)", pid, entry.th32ProcessID,
+                 adopted ? L"yes" : L"failed");
+        CloseHandle(console);
+    }
+    CloseHandle(snapshot);
+    return adopted;
+}
+
 /* Set by the window event hook when one of the program's windows is shown. */
 static BOOL window_shown;
 
@@ -796,8 +887,10 @@ static void CALLBACK on_show(HWINEVENTHOOK hook, DWORD kind, HWND window, LONG o
  * system process, so wineserver ends it with the game.
  *
  * Wine tells it when one of the program's windows is shown (an out-of-context
- * window event hook), so it sleeps until the program shows a window or exits.
- * Where the hook cannot be set, it looks once a second instead.
+ * window event hook), so once a window is up it sleeps until another is shown or
+ * the program exits. Until then it also looks once a second: a window can be shown
+ * before the hook is set, or not be counted yet when its event arrives. Where the
+ * hook cannot be set, it looks once a second throughout.
  */
 static int watch(const WCHAR *pid_text, const WCHAR *path)
 {
@@ -807,7 +900,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     const WCHAR *name = file_name(path);
     HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     int held = 0;
-    if (process && file_has_text(path, HOLD_TEXT)) held = hold_game(process, pid, name);
+    if (process && !game_running && file_has_text(path, HOLD_TEXT)) held = hold_game(process, pid, name);
     if (!process) {
         log_line(L"cannot follow %ls (pid %lu): error %lu", name, pid, GetLastError());
         event(L"unwatched", pid, name, L"%lu", GetLastError());
@@ -819,19 +912,14 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
     ZeroMemory(&dialogs, sizeof(dialogs));
     dialogs.pid = pid;
     dialogs.name = name;
-    BOOL shown = FALSE, reported = FALSE;
+    BOOL shown = FALSE, reported = FALSE, console = FALSE;
     HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, on_show, pid, 0,
                                          WINEVENT_OUTOFCONTEXT);
     if (!hook) log_line(L"follows %ls (pid %lu) once a second: no window events (error %lu)", name, pid,
                         GetLastError());
     ULONGLONG started = now_ms();
     for (;;) {
-        DWORD timeout = 1000;
-        if (hook) {
-            ULONGLONG elapsed = since(started) + held * 1000ULL;
-            timeout = !shown && !reported && elapsed < WATCH_SECONDS * 1000ULL
-                ? (DWORD)(WATCH_SECONDS * 1000ULL - elapsed) : INFINITE;
-        }
+        DWORD timeout = hook && (shown || reported) ? INFINITE : 1000;
         DWORD woke = MsgWaitForMultipleObjects(1, &process, FALSE, timeout, QS_ALLINPUT);
         int second = held + (int)((since(started) + 999) / 1000);
         if (woke == WAIT_OBJECT_0) {
@@ -839,6 +927,8 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
             GetExitCodeProcess(process, &code);
             log_line(L"%ls (pid %lu) exited after %d s with code 0x%08lx", name, pid, second, code);
             event(L"exit", pid, name, L"0x%08lx %d", code, second);
+            /* Its console stays while a program it started uses it. */
+            if (!console) adopt_console(pid);
             follow_children(pid, name, !(code == 0 && second - held <= HAND_OFF_SECONDS));
             break;
         }
@@ -852,6 +942,7 @@ static int watch(const WCHAR *pid_text, const WCHAR *path)
         }
         window_shown = FALSE;
         if (!shown) {
+            if (!console) console = adopt_console(pid);
             ZeroMemory(&found, sizeof(found));
             found.pid = pid;
             EnumWindows(count_window, (LPARAM)&found);
@@ -895,6 +986,21 @@ static void prefer_software_wpf(void)
     RegCloseKey(key);
 }
 
+/* The bridge in Cheat Engine opens the table by the path in GCM_TABLE, read as
+ * ANSI. The script's short path keeps a long file name as it is, which is lost
+ * outside the system's code page, so the file's own 8.3 name is used instead. */
+static void shorten_table(void)
+{
+    WCHAR table[MAX_PATH], shorter[MAX_PATH];
+    if (!environment_path(L"GCM_TABLE", table)) return;
+    const WCHAR *c = table;
+    while (*c && *c < 128) c++;
+    if (!*c) return;
+    DWORD length = GetShortPathNameW(table, shorter, ARRAYSIZE(shorter));
+    if (length && length < ARRAYSIZE(shorter)) SetEnvironmentVariableW(L"GCM_TABLE", shorter);
+    else log_line(L"no short name for %ls: error %lu", table, GetLastError());
+}
+
 int main(void)
 {
     init_log();
@@ -931,6 +1037,7 @@ int main(void)
         /* Inherited by Cheat Engine, and from it by the starter it runs for --ce-i386. */
         SetEnvironmentVariableW(CE_PATH_VARIABLE, path);
         SetEnvironmentVariableW(CE_TABLE_VARIABLE, argument);
+        shorten_table();
     }
     /* The bridge restarts a 32-bit game's Cheat Engine as cheatengine-i386.exe:
      * that build keeps its own path, and the 64-bit context adapter is not for it. */
@@ -963,16 +1070,27 @@ int main(void)
     while (slash > folder && *slash != L'\\' && *slash != L'/') slash--;
     if (slash > folder) *slash = 0;
 
+    if (ce) clear_stale_names();
     if (!ce) {
         clear_stale_trainer_records();
         prefer_software_wpf();
+        /* Wine then hands the trainer zeroed memory. FLiNG's Resident Evil 2 trainer uses
+         * some it never set and crashes (0xc0000005) once the game runs. */
+        SetEnvironmentVariableW(L"WINE_HEAP_ZERO_MEMORY", L"1");
     }
 
+    /* Under FEX on ARM, a library that arrives while the trainer loads .NET can leave two of its
+     * threads waiting for each other, and its window never opens. There it is loaded first. */
+    BOOL early = !ce && arm64_wine(), prepared = FALSE;
     STARTUPINFOW startup;
     ZeroMemory(&startup, sizeof(startup));
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION started;
-    if (!CreateProcessW(path, command, NULL, NULL, FALSE, CREATE_NEW_CONSOLE | (adapt ? CREATE_SUSPENDED : 0), NULL,
+    /* About one start in a hundred under FEX, a program hangs for good while it loads its library: it is ended and started anew. */
+    int attempt = 1;
+again:;
+    DWORD patience = attempt < START_ATTEMPTS ? LOAD_PATIENCE : LAST_PATIENCE;
+    if (!CreateProcessW(path, command, NULL, NULL, FALSE, CREATE_NEW_CONSOLE | (adapt || early ? CREATE_SUSPENDED : 0), NULL,
                         slash > folder ? folder : NULL, &startup, &started)) {
         DWORD error = GetLastError();
         log_line(L"could not start %ls: error %lu", path, error);
@@ -985,15 +1103,32 @@ int main(void)
              argument ? argument : L"", started.dwProcessId,
              status == 0 ? L"yes" : status == -1 ? L"not supported" : L"failed");
     log_machine(started.hProcess, started.dwProcessId);
-    if (adapt && (!load_ce_context(started.hProcess, started.dwProcessId) || ResumeThread(started.hThread) == (DWORD)-1)) {
+    BOOL stuck = FALSE;
+    if (adapt) {
+        stuck = !load_ce_context(started.hProcess, started.dwProcessId, patience) || ResumeThread(started.hThread) == (DWORD)-1;
+    } else {
+        /* First: the watcher may have to hold the game, which Proton starts soon. */
+        start_watcher(started.hProcess, started.dwProcessId, path);
+    }
+    if (early) {
+        prepared = lengthen_pipe_waits(started.hProcess, started.dwProcessId, path, TRUE, patience, &stuck);
+        if (!stuck) ResumeThread(started.hThread);
+    }
+    if (stuck) {
         TerminateProcess(started.hProcess, 1);
+        WaitForSingleObject(started.hProcess, 2000);
         CloseHandle(started.hThread);
         CloseHandle(started.hProcess);
-        return 1;
+        if (attempt++ < START_ATTEMPTS) {
+            log_line(L"%ls hung while it loaded, started again (attempt %d)", file_name(path), attempt);
+            goto again;
+        }
+        event(L"failed", 0, file_name(path), L"%lu", (DWORD)WAIT_TIMEOUT);
+        /* Not 1: without its library it would only hang again, so the script must not start it on its own. */
+        return GAVE_UP;
     }
-    /* First: the watcher may have to hold the game, which Proton starts soon. */
-    start_watcher(started.dwProcessId, path);
-    if (!ce) lengthen_pipe_waits(started.hProcess, started.dwProcessId, path);
+    if (adapt) start_watcher(started.hProcess, started.dwProcessId, path);
+    if (!ce && !prepared) lengthen_pipe_waits(started.hProcess, started.dwProcessId, path, FALSE, LAST_PATIENCE, &stuck);
     CloseHandle(started.hThread);
     CloseHandle(started.hProcess);
     return 0;

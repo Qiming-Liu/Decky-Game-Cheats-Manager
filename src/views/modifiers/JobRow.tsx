@@ -13,7 +13,7 @@ export function JobRow({ job, busy, cancelling, onCancel }: {
   const t = useTranslations();
   const active = isActiveJob(job);
   const percent = jobPercent(job);
-  return <Row tall icon={<DownloadIcon size={20} color={colors.accent} />} title={job.trainer_name} titleColor="#dcdedf"
+  return <Row tall icon={<DownloadIcon size={20} color={colors.accent} />} title={job.trainer_name} titleColor="#dcdedf" wrap={job.state === "error"}
     description={<span style={{ color: job.state === "error" ? colors.warning : colors.accentText }}>
       {jobStateLabel(t, job, percent)}{job.error && ` · ${errorMessage(job.error, t)}`}</span>}
     footer={active ? <Progress percent={percent} label={t.downloadProgress} indent={48} /> : undefined}>

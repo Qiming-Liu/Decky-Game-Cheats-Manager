@@ -28,7 +28,7 @@ export function EnginePanel({ busy, job, cancelling, onDownload, onCancel }: {
       <span style={{ display: "inline-flex", color: active ? colors.accent : colors.warning }}><DownloadIcon size={18} width={2.2} /></span>
       <span style={{
         flex: "1 1 auto", minWidth: 0, fontSize: 14, color: active ? colors.accentText : failed ? colors.warning : colors.text,
-        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+        ...(failed ? { overflowWrap: "anywhere" } : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }),
       }}>{text}</span>
       {active
         ? <Button ghost style={{ ...small, minWidth: 96 }} disabled={busy || cancelling} onClick={onCancel}>{cancelling ? t.cancelling : t.cancel}</Button>

@@ -1,0 +1,104 @@
+name: Package test build
+
+# Packages the version in package.json as it is, and publishes nothing: the ZIP
+# is an artifact, to be tried on a device and then attached to a pre-release by
+# hand. Started by pushing a temporary branch, e.g. for 1.0.7-test7:
+#
+#   git push github 1.0.7:refs/heads/package/1.0.7-test7
+
+on:
+  push:
+    branches:
+      - 'package/**'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/pr-build-test.yml
+
+  package:
+    needs: checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Setup Python for GCM generation
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Vendor Python dependencies
+        run: bash scripts/vendor_deps.sh
+
+      - name: Fetch 7-Zip
+        run: bash scripts/fetch_seven_zip.sh
+
+      - name: Build trainer starter
+        # The compiler of the do-not-break job, which has run these programs.
+        run: |
+          docker run --rm -v "$PWD:/plugin" -w /plugin debian:trixie sh -c \
+            'apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64 >/dev/null && bash scripts/build_native.sh'
+
+      - name: Inject GCM data-source secrets
+        env:
+          # base64 of the private GCM data-source configuration exactly as supplied
+          # by its author, and of the platform binding that maps its Windows-only
+          # storage onto gcm_auth_platform. Neither is part of this repository.
+          # Set both in repo Settings → Secrets and variables → Actions.
+          GCM_SECRET_CONFIG: ${{ secrets.GCM_SECRET_CONFIG }}
+          GCM_PLATFORM_BINDING: ${{ secrets.GCM_PLATFORM_BINDING }}
+        run: |
+          if [ -z "$GCM_SECRET_CONFIG" ] || [ -z "$GCM_PLATFORM_BINDING" ]; then
+            echo "GCM_SECRET_CONFIG and GCM_PLATFORM_BINDING are required to fetch the release catalog."
+            exit 1
+          fi
+          echo "$GCM_SECRET_CONFIG" | base64 -d > py_modules/secret_config.py
+          echo "$GCM_PLATFORM_BINDING" | base64 -d > py_modules/gcm_auth_binding.py
+          chmod 600 py_modules/secret_config.py py_modules/gcm_auth_binding.py
+          echo "GCM authentication configured for this build."
+
+      - name: Generate authenticated GCM core
+        run: python scripts/build_gcm_core.py
+
+      - name: Fetch release catalog
+        run: python scripts/fetch_release_database.py
+
+      - name: Package protected plugin
+        id: package
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          python scripts/package_release.py --output "DeckyGCM.v$VERSION.zip"
+          sha256sum "DeckyGCM.v$VERSION.zip"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DeckyGCM.v${{ steps.package.outputs.version }}
+          path: DeckyGCM.v${{ steps.package.outputs.version }}.zip
+          retention-days: 14

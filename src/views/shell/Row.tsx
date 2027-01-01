@@ -23,6 +23,8 @@ export interface RowProps {
   icon?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
+  /** Shows the whole description, on several lines if needed, e.g. why something failed. */
+  wrap?: boolean;
   children?: ReactNode;
   highlight?: boolean;
   disabled?: boolean;
@@ -48,7 +50,7 @@ export interface RowProps {
 }
 
 /** One list row: optional icon, title + description, trailing controls. */
-export function Row({ icon, title, description, children, aside, highlight, disabled, onActivate, footer, more, trailing, tall, titleColor, lineBelow, open, dense }: RowProps) {
+export function Row({ icon, title, description, wrap, children, aside, highlight, disabled, onActivate, footer, more, trailing, tall, titleColor, lineBelow, open, dense }: RowProps) {
   const openMore = more && !disabled ? (target?: EventTarget) => showActions(more.actions, target) : undefined;
   const controls = children || more || trailing;
   const [top, bottom] = dense ? ["clamp(4px, 1.2vh, 11px)", "clamp(4px, 1.2vh, 11px)"]
@@ -57,16 +59,20 @@ export function Row({ icon, title, description, children, aside, highlight, disa
     {icon && <span aria-hidden style={{ display: "inline-flex", flex: "0 0 auto" }}>{icon}</span>}
     <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
       <div style={{ fontSize: 16, color: titleColor || colors.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{title}</div>
-      {description && <div style={{ fontSize: 12, color: colors.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{description}</div>}
+      {description && <div style={{ fontSize: 12, color: colors.muted, ...(wrap ? { overflowWrap: "anywhere" }
+        // A second line on a narrow screen (a tablet's); what is longer still ends in dots.
+        : { overflowWrap: "anywhere", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }) }}>{description}</div>}
     </div>
     {aside}
   </>;
   // A controller cannot move from a focused element into its children, so a
   // row that is pressed itself keeps its text in its own focusable part and
-  // its buttons beside it, each reachable with left and right.
+  // its buttons beside it, each reachable with left and right. While the row
+  // is disabled that part stays and ignores presses: removing it would leave
+  // the controller without a place on the page.
   const mainStyle: CSSProperties = { flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 14, padding: `${top} 14px ${bottom}` };
   const body = <Focusable flow-children="row" style={{ display: "flex", alignItems: "center", gap: 14, paddingRight: controls ? 14 : 0 }}>
-    {onActivate && !disabled ? <Focusable onActivate={onActivate} style={mainStyle}>{main}</Focusable> : <div style={mainStyle}>{main}</div>}
+    {onActivate ? <Focusable className="gcm-row-main" onActivate={disabled ? () => {} : onActivate} style={mainStyle}>{main}</Focusable> : <div style={mainStyle}>{main}</div>}
     {controls && <Focusable flow-children="row" style={{ display: "flex", alignItems: "center", gap: 14, flex: "0 0 auto" }}>
       {children}
       {more && <IconButton label={more.label} disabled={disabled} onClick={event => openMore?.(event.currentTarget ?? undefined)}><MoreIcon /></IconButton>}

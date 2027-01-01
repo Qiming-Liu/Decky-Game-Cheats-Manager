@@ -5,6 +5,11 @@ import hashlib
 
 import gcm_bridge
 import gcm_runtime
+import trainer_db
+
+
+# Several catalog entries can carry one Steam ID.
+MAX_NAMES = 3
 
 
 class SearchError(Exception):
@@ -13,6 +18,31 @@ class SearchError(Exception):
 
 def trainer_id(trainer):
     return hashlib.sha1(f"{trainer['origin']}|{trainer['url']}".encode()).hexdigest()[:16]
+
+
+def names_of(app_id: str) -> list[str]:
+    """The catalog's English names for a Steam game. Steam's own name can differ from every name it lists."""
+    if not app_id.isdigit():
+        return []
+    translations = trainer_db.load("translations.json")
+    names = [entry["en_US"] for entry in (translations if isinstance(translations, list) else [])
+             if isinstance(entry, dict) and str(entry.get("steam_id") or "") == app_id
+             and isinstance(entry.get("en_US"), str) and entry["en_US"].strip()]
+    return list(dict.fromkeys(names))[:MAX_NAMES]
+
+
+def search_game(keyword: str, lang: str, names: list[str]) -> list[dict]:
+    """The results for the game's name on the page, then those only its names in the catalog find."""
+    found, error = {}, None
+    for word in dict.fromkeys([keyword.strip(), *names]):
+        try:
+            for entry in search(word, lang):
+                found.setdefault(entry["id"], entry)
+        except SearchError as cause:
+            error = error or cause
+    if error and not found:
+        raise error
+    return list(found.values())
 
 
 def search(keyword: str, lang: str = "en") -> list[dict]:
@@ -56,7 +86,6 @@ def is_cheat_engine(entry: dict) -> bool:
 
 def cheat_engine_entry() -> dict | None:
     """The catalog's Cheat Engine package as a downloadable trainer, if listed."""
-    import trainer_db
     catalog = trainer_db.load("gcm_trainers.json")
     for trainer in catalog if isinstance(catalog, list) else []:
         if isinstance(trainer, dict) and is_cheat_engine(trainer) and trainer.get("gcm_url"):

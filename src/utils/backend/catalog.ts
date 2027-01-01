@@ -30,6 +30,8 @@ export interface SearchResponse {
   success: boolean;
   error?: "keyword_too_short" | "database_missing" | string;
   results: TrainerResult[];
+  /** The database's own names for the game with the given Steam ID. */
+  names?: string[];
 }
 
 export type DownloadState = "queued" | "downloading" | "extracting" | "done" | "error" | "cancelled";
@@ -54,7 +56,7 @@ export const getDatabaseStatus = callable<[], DatabaseStatus>("get_database_stat
 export const refreshDatabase = callable<[], RefreshResult>("refresh_database");
 export const checkDatabaseUpdate = callable<[], RefreshResult>("check_database_update");
 
-export const searchTrainers = callable<[keyword: string, lang: string], SearchResponse>("search_trainers");
+export const searchTrainers = callable<[keyword: string, lang: string, app_id: string], SearchResponse>("search_trainers");
 export const downloadTrainer = callable<[trainer_id: string, app_id: string, expected_directory: string, expected_version: string, game_name: string], { success: boolean; error?: string; job?: DownloadJob }>(
   "download_trainer",
 );

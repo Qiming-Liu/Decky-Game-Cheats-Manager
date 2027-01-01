@@ -46,7 +46,11 @@ export const commandKey = (raw: string, home = ""): string => {
 
 // Game arguments start with "-" or, for some engines, "+" (e.g. "+fps_max 60").
 export const isFlagWord = (word: string): boolean => /^[-+]/.test(word) && !["-", "--", "+"].includes(word);
-export const isValidFlag = (flag: string): boolean => isFlagWord(flag) && unquotedWord.test(flag);
+/** A flag, on its own or with a value after `=`, e.g. `-ResX=1920`. */
+export const isValidFlag = (flag: string): boolean => {
+  const [name, ...value] = flag.split("=");
+  return isFlagWord(name) && unquotedWord.test(name) && (!value.length || /^[A-Za-z0-9_.,:@%+/=-]*$/.test(value.join("=")));
+};
 export const compareNames = (left: string, right: string): number => {
   const a = left.toUpperCase(), b = right.toUpperCase();
   return a < b ? -1 : a > b ? 1 : left < right ? -1 : left > right ? 1 : 0;

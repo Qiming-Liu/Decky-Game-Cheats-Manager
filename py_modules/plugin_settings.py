@@ -14,7 +14,7 @@ DELAYS = tuple(plugin_data.load("settings")["launch_delays"])
 # skip_launcher_check: also edit games a Flatpak or AppImage launcher starts.
 # auto_attach: point Cheat Engine at the game by itself once a game with a table starts.
 DEFAULTS = dict(plugin_data.load("settings")["defaults"])
-# proton_log: write PROTON_LOG=1 next to a trainer command. On by default in a
+# proton_log: write PROTON_LOG next to a trainer command. On by default in a
 # test build ("x.y.z-testN"), off in a release. Only a value the user chose is
 # saved, so the default follows the installed build.
 DEFAULTS["proton_log"] = "-" in str(decky.DECKY_PLUGIN_VERSION)

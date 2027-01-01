@@ -14,6 +14,7 @@ type ParseDiagnosticCode =
   | "unsupported-dollar-quote"
   | "unsupported-newline"
   | "multiple-command-markers"
+  | "embedded-command-marker"
   | "empty-prefix-command";
 
 export interface ParseDiagnostic {
@@ -269,6 +270,10 @@ export const parseLaunchOptions = (source: string): ParsedLaunchOptions => {
 
   const markers = words.filter((word) => word.raw === "%command%");
   if (markers.length > 1) diagnostics.push({ code: "multiple-command-markers", span: markers[1].span });
+  // Steam also replaces %command% inside a longer word, such as eval $(echo "%command%" | sed ...).
+  // Those words are the whole command, not the game's arguments, so nothing can be placed around them.
+  const embedded = markers.length ? undefined : words.find((word) => word.raw.includes("%command%"));
+  if (embedded) diagnostics.push({ code: "embedded-command-marker", span: embedded.span });
   if (diagnostics.length > 0) {
     return { source, assignments: [], prefixes: [], implicitMarker: false, arguments: [], diagnostics };
   }

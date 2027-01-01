@@ -1,4 +1,4 @@
-import { Dropdown, Focusable, ModalRoot, PanelSectionRow, showModal, TextField, Toggle } from "@decky/ui";
+import { Dropdown, Focusable, PanelSectionRow, TextField, Toggle } from "@decky/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import timing from "../data/timing.json";
 import { fileName } from "../domain/paths";
@@ -9,11 +9,12 @@ import {
 import { changeCheatEngine } from "../hooks/useCheatEngine";
 import type { RunningTable } from "../hooks/useRunningTable";
 import {
-  attachTable, EntryScan, GameProcess, scanTable, getGameProcesses, getTable, getTableState, sendTableCommand, TableEntry, TableState, tableSession,
+  attachTable, EntryScan, GameProcess, scanTable, getGameProcesses, getTable, getTableState, openTableSession, sendTableCommand, TableEntry, TableState,
 } from "../utils/backend";
 import { errorMessage, useTranslations } from "../utils/i18n";
 import type { Translations } from "../utils/locales";
 import { askTable, tableTrust } from "./confirmTable";
+import { showNote } from "./PanelNote";
 import { Badge, Button, colors, mono } from "./shell";
 import { ChevronDownIcon, ChevronRightIcon, LinkIcon } from "./icons";
 
@@ -39,18 +40,16 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
   const [editing, setEditing] = useState<{ id: number; value: string }>();
   // Commands sent but not yet reported back, by entry.
   const [pending, setPending] = useState(new Map<number, number>());
-  const sessionTable = useRef("");
   const dropdowns = useRef<DropdownCache>(new Map());
 
   // A table never confirmed is pointed out: Cheat Engine has opened it
   // already, so the warning is all that can be done.
   const [trust, setTrust] = useState<Awaited<ReturnType<typeof tableTrust>>>();
-  const [trustChecked, setTrustChecked] = useState(0);
   useEffect(() => {
     let disposed = false;
     void tableTrust(table).then(result => { if (!disposed) setTrust(result); });
     return () => { disposed = true; };
-  }, [table, trustChecked]);
+  }, [table]);
 
   // The table's byte patterns are looked for in the game's files once, in the background.
   const [scan, setScan] = useState<Record<string, EntryScan>>({});
@@ -71,13 +70,12 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     return () => { disposed = true; };
   }, [table, appId]);
 
-  // One session per table: old commands are dropped at the start, the files at the end.
+  // The session outlives the panel: closing the menu right after a switch must not lose the command.
+  // The next start of a game drops what this one left (check_trainer_launch).
   useEffect(() => {
-    sessionTable.current = table;
-    void tableSession("start", table, appId).catch(() => {});
+    void openTableSession(table).catch(() => {});
     void getTable(table).then(result => { if (result.success && result.entries) setPreview(result.entries); }).catch(() => {});
-    return () => { void tableSession("stop", table, appId).catch(() => {}); };
-  }, [table, appId]);
+  }, [table]);
 
   // The newest command sent, and until when its reply is awaited at FAST_POLL.
   const awaited = useRef({ n: 0, until: 0 });
@@ -152,12 +150,12 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     item.window ? t.processWindow : "", item.launched ? t.processLaunched : "", item.memory ? `${item.memory} MB` : "",
   ].filter(Boolean).join(" · ");
 
-  const attached = Boolean(state && state.pid);
-  const waited = Math.floor((now - startedAt) / 1000);
+  const waited = Math.floor(state ? state.age : (now - startedAt) / 1000);
+  const bridge = bridgeStatus(state, waited, NO_REPLY_AFTER);
   const displayOnlyLabels = useMemo(() => labelsOf(preview ?? []), [preview]);
   const entries = state?.entries ? withDisplayOnlyEntries(state.entries, displayOnlyLabels) : preview ?? [];
   const rows = flatten(entries, filter, collapsed);
-  const live = attached;
+  const live = bridge === "attached";
 
   const card = (tone: "ok" | "warn" | "bad", line: React.ReactNode, action?: React.ReactNode) => {
     const border = tone === "ok" ? "rgba(124,196,255,.25)" : tone === "warn" ? "rgba(245,185,66,.45)" : "rgba(227,91,91,.5)";
@@ -176,7 +174,6 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     </Focusable>;
   };
 
-  const bridge = bridgeStatus(state, waited, NO_REPLY_AFTER);
   let header: React.ReactNode;
   if (bridge === "attached") {
     header = card("ok", <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -192,7 +189,7 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
 
   const failureText: Record<EntryFailure, string> = {
     detached: t.panelFailedDetached, exited: t.panelFailedExited, rejected: t.panelFailed,
-    error: t.panelFailedError, value: t.panelFailedValue,
+    error: t.panelFailedError, value: t.panelFailedValue, invalid: t.panelFailedInvalid,
   };
   // Cheat Engine's own reason, when it gave one; a gone process still says so first.
   const reasonText: Record<string, string> = {
@@ -212,11 +209,8 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
     {trust && trust.state !== "ok" && <PanelSectionRow>
       <Focusable flow-children="row" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: colors.warning }}>
         <span style={{ flex: "1 1 auto", minWidth: 0 }}>{t.tableUnconfirmed(fileName(table))}</span>
-        {/* The dialog opens in the menu's own window, in front of the running game. */}
-        <Button style={{ height: 30, padding: "0 12px", fontSize: 12 }} onClick={event => {
-          void askTable(t, table, trust.code, event.currentTarget ?? window)
-            .then(agreed => { if (agreed) setTrustChecked(value => value + 1); });
-        }}>{t.tableConfirm}</Button>
+        {/* Asked in place of this panel, which reads the answer when it comes back. */}
+        <Button style={{ height: 30, padding: "0 12px", fontSize: 12 }} onClick={() => { void askTable(t, table, trust.code, true); }}>{t.tableConfirm}</Button>
       </Focusable></PanelSectionRow>}
     {state?.script_error && <PanelSectionRow>
       {/* Cheat Engine shows the error in its Lua window, which the game hides. */}
@@ -226,10 +220,7 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
           <div style={{ color: colors.muted, fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {state.script_error.text.split("\n")[0]}</div>
         </div>
-        <Button style={{ height: 30, padding: "0 12px", fontSize: 12 }} onClick={event => {
-          const error = state.script_error!;
-          showScriptError(t, error.full || error.text, event.currentTarget ?? window);
-        }}>{t.panelScriptErrorShow}</Button>
+        <Button style={{ height: 30, padding: "0 12px", fontSize: 12 }} onClick={() => showScriptError(t, table, state.script_error!.full || state.script_error!.text)}>{t.panelScriptErrorShow}</Button>
       </Focusable></PanelSectionRow>}
     {state?.injection_error && <PanelSectionRow>
       {/* Printed in Cheat Engine's hidden Lua window without a traceback. */}
@@ -340,21 +331,16 @@ export default function TablePanel({ running, collectorAtRisk = false }: { runni
   </div>;
 }
 
-/**
- * The whole error, in a dialog opened in the window of the element that asked
- * for it: from the Quick Access menu that is the menu's own window, in front
- * of the running game.
- */
-function showScriptError(t: Translations, text: string, opener: EventTarget) {
-  showModal(<ScriptErrorModal t={t} text={text} />, opener, { strTitle: t.panelScriptError });
-}
+const ERROR_LINES = 6;
 
-function ScriptErrorModal({ t, text, closeModal }: { t: Translations; text: string; closeModal?: () => void }) {
-  return <ModalRoot closeModal={closeModal}>
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ fontSize: 18, fontWeight: 700, color: colors.danger }}>{t.panelScriptError}</div>
-      <div style={{ ...mono, fontSize: 12, lineHeight: 1.5, color: "#dcdedf", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{text}</div>
-      <Button primary style={{ alignSelf: "flex-end", padding: "0 22px" }} onClick={closeModal}>{t.close}</Button>
-    </div>
-  </ModalRoot>;
+/** The whole error, in place of the panel. In parts that take the focus, so a controller can scroll through a long one. */
+function showScriptError(t: Translations, table: string, text: string) {
+  const lines = text.trim().split("\n");
+  const parts = Array.from({ length: Math.ceil(lines.length / ERROR_LINES) }, (_, index) =>
+    lines.slice(index * ERROR_LINES, (index + 1) * ERROR_LINES).join("\n"));
+  showNote({
+    title: t.panelScriptError, color: colors.danger, table, confirm: { label: t.close },
+    content: <Focusable flow-children="column">{parts.map((part, index) => <Focusable key={index} className="gcm-row" onActivate={() => {}}
+      style={{ ...mono, fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{part}</Focusable>)}</Focusable>,
+  });
 }

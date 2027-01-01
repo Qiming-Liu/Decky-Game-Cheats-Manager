@@ -1,8 +1,8 @@
 /*
  * Helps FLiNG trainers run under Wine: under FEX on ARM, and against 32-bit
  * games. The starter loads this library into a 64-bit program that imports
- * WaitNamedPipeW; it changes only that program's own imports and the function
- * addresses it keeps, in memory.
+ * WaitNamedPipeW; it changes only that program's own imports, the function
+ * addresses it keeps, and one import of its user32, in memory.
  *
  * Pipe waits: FLiNG trainers start their window as a separate .NET part and
  * wait for it with WaitNamedPipeW, 10 ms at a time, a fixed number of times
@@ -25,7 +25,11 @@
  * of that space for itself, unseen by Wine, so each of up to half a million
  * requests fails and the trainer stays "initializing" for many minutes. Once
  * a second request in such a row fails, the search is done here in far fewer
- * steps and the trainer gets the address found.
+ * steps and the trainer gets the address found. Under FEX every address is tried
+ * with a handle the game does not hear about, and only a free one is asked for
+ * with the trainer's own. Wine sends the game two words about each request, also
+ * one that fails, and has room for some 400: once it is full, the second word of
+ * a request can get lost, and FEX keeps the whole game waiting for it for ever.
  *
  * Process rights: Wine tells the emulator in the game about memory another
  * process allocates, protects or writes there, and to reach it needs the
@@ -40,6 +44,16 @@
  * EnumProcessModulesEx; when the snapshot fails that way, the modules come
  * from there instead. A snapshot that works is not changed.
  *
+ * Input checks: on losing the focus, the window of newer FLiNG trainers asks
+ * whether input is waiting, through MsgWaitForMultipleObjectsEx with nothing
+ * to wait for and no time to wait. In Game Mode, Wine 11 never answers that
+ * while it handles the loss of focus, so after a switch to the game the
+ * trainer hangs at full CPU load. That question is now answered from the
+ * state of the message queue. A call that waits for anything is not changed.
+ *
+ * Changed code: under FEX a game goes on with its old code after a cheat has
+ * changed it, until the game itself asks for the new one (gcm_code_notice.h).
+ *
  * Nothing else is touched. A program with none of these imports gets nothing
  * patched, and the library unloads.
  */
@@ -48,6 +62,7 @@
 #include <psapi.h>
 #include <stddef.h>
 #include <string.h>
+#include "gcm_code_notice.h"
 
 #define SCALE 20
 #define SHORT_WAIT_MS 1000
@@ -147,15 +162,33 @@ static HANDLE WINAPI notifying_open(DWORD access, BOOL inherit, DWORD pid)
     return original_open(access, inherit, pid);
 }
 
+/* The same process without the right notifying_open adds, for requests the game must not hear about; NULL when that fails. */
+static HANDLE quiet_handle(HANDLE process)
+{
+    HANDLE quiet = NULL, self = GetCurrentProcess();
+    return DuplicateHandle(self, process, self, &quiet, PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, 0) ? quiet : NULL;
+}
+
+/* Requests memory at an address; with a quiet handle, in the trainer's name only once the address proved free. */
+static LPVOID claim(HANDLE process, HANDLE quiet, LPVOID address, SIZE_T size, DWORD type, DWORD protect)
+{
+    if (quiet) {
+        LPVOID memory = original_alloc(quiet, address, size, type, protect);
+        if (!memory) return NULL;
+        VirtualFreeEx(quiet, memory, 0, MEM_RELEASE);
+    }
+    return original_alloc(process, address, size, type, protect);
+}
+
 /* One request of the search, at an address within reach of where it started; NULL when that is taken or too far. */
-static LPVOID try_near(HANDLE process, ULONG_PTR candidate, SIZE_T size, DWORD type, DWORD protect)
+static LPVOID try_near(HANDLE process, HANDLE quiet, ULONG_PTR candidate, SIZE_T size, DWORD type, DWORD protect)
 {
     ULONG_PTR distance = candidate > search_start ? candidate + size - search_start : search_start - candidate;
     if (distance >= NEAR_REACH) {
         SetLastError(ERROR_INVALID_ADDRESS);
         return NULL;
     }
-    return original_alloc(process, (LPVOID)candidate, size, type, protect);
+    return claim(process, quiet, (LPVOID)candidate, size, type, protect);
 }
 
 /*
@@ -164,12 +197,12 @@ static LPVOID try_near(HANDLE process, ULONG_PTR candidate, SIZE_T size, DWORD t
  * ends of the regions Wine has free, where the gaps between the game's own libraries are; then every address
  * that can be reserved at all.
  */
-static LPVOID search_near(HANDLE process, ULONG_PTR wanted, BOOL upward, SIZE_T size, DWORD type, DWORD protect)
+static LPVOID search_near(HANDLE process, HANDLE quiet, ULONG_PTR wanted, BOOL upward, SIZE_T size, DWORD type, DWORD protect)
 {
     LPVOID found;
     for (ULONG_PTR distance = MEGABYTE; distance < NEAR_REACH && (upward || distance <= wanted); distance += MEGABYTE) {
         ULONG_PTR candidate = (upward ? wanted + distance : wanted - distance) & ~(MEGABYTE - 1);
-        if ((found = try_near(process, candidate, size, type, protect))) return found;
+        if ((found = try_near(process, quiet, candidate, size, type, protect))) return found;
         if (GetLastError() != ERROR_INVALID_ADDRESS) return NULL;
     }
     ULONG_PTR cursor = wanted;
@@ -182,8 +215,8 @@ static LPVOID search_near(HANDLE process, ULONG_PTR wanted, BOOL upward, SIZE_T 
             ULONG_PTR low = (base + GRANULARITY - 1) & ~(GRANULARITY - 1), high = (end - size) & ~(GRANULARITY - 1);
             for (int slot = 0; slot < EDGE_SLOTS; slot++) {
                 ULONG_PTR offset = slot * GRANULARITY;
-                if (low + offset <= high && (found = try_near(process, low + offset, size, type, protect))) return found;
-                if (high >= low + offset && (found = try_near(process, high - offset, size, type, protect))) return found;
+                if (low + offset <= high && (found = try_near(process, quiet, low + offset, size, type, protect))) return found;
+                if (high >= low + offset && (found = try_near(process, quiet, high - offset, size, type, protect))) return found;
             }
         }
         if ((upward ? end - search_start : search_start - base) >= NEAR_REACH || end <= base) break;
@@ -191,7 +224,7 @@ static LPVOID search_near(HANDLE process, ULONG_PTR wanted, BOOL upward, SIZE_T 
     }
     for (ULONG_PTR distance = GRANULARITY; distance < NEAR_REACH && (upward || distance <= wanted); distance += GRANULARITY) {
         ULONG_PTR candidate = (upward ? wanted + distance : wanted - distance) & ~(GRANULARITY - 1);
-        if ((found = try_near(process, candidate, size, type, protect))) return found;
+        if ((found = try_near(process, quiet, candidate, size, type, protect))) return found;
         if (GetLastError() != ERROR_INVALID_ADDRESS) return NULL;
     }
     return NULL;
@@ -199,9 +232,11 @@ static LPVOID search_near(HANDLE process, ULONG_PTR wanted, BOOL upward, SIZE_T 
 
 static LPVOID WINAPI near_alloc(HANDLE process, LPVOID address, SIZE_T size, DWORD type, DWORD protect)
 {
-    LPVOID memory = original_alloc(process, address, size, type, protect);
+    HANDLE quiet = address && (type & MEM_RESERVE) && NOTICE_NEEDED() ? quiet_handle(process) : NULL;
+    LPVOID memory = claim(process, quiet, address, size, type, protect);
     DWORD error = GetLastError();
     if (memory || !address || !(type & MEM_RESERVE) || error != ERROR_INVALID_ADDRESS) {
+        if (quiet) CloseHandle(quiet);
         SetLastError(error);
         return memory;
     }
@@ -217,12 +252,13 @@ static LPVOID WINAPI near_alloc(HANDLE process, LPVOID address, SIZE_T size, DWO
         search_start = wanted;
         search_failed = FALSE;
     } else if (!search_failed) {
-        memory = search_near(process, wanted, upward, size, type, protect);
+        memory = search_near(process, quiet, wanted, upward, size, type, protect);
         /* Found: the search is over. Not found: let the trainer finish its own without repeating this one. */
         if (memory) search_process = NULL;
         else search_failed = TRUE;
     }
     ReleaseSRWLockExclusive(&search_lock);
+    if (quiet) CloseHandle(quiet);
     SetLastError(memory ? ERROR_SUCCESS : error);
     return memory;
 }
@@ -426,6 +462,21 @@ static FARPROC WINAPI lookup(HMODULE module, LPCSTR name)
     return found;
 }
 
+typedef DWORD(WINAPI *msg_wait)(DWORD, const HANDLE *, DWORD, DWORD, DWORD);
+static msg_wait original_msg_wait;
+
+/* The queue bits GetQueueStatus takes; with any other, such as the QS_EVENT .NET passes, it fails. */
+#define QUEUE_BITS (QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | \
+                    QS_ALLPOSTMESSAGE | QS_RAWINPUT)
+
+static DWORD WINAPI prompt_msg_wait(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags)
+{
+    if (count || timeout) return original_msg_wait(count, handles, timeout, mask, flags);
+    DWORD status = GetQueueStatus(mask & QUEUE_BITS);
+    /* The high word holds what is in the queue, the low word only what is new since the last look. */
+    return ((flags & MWMO_INPUTAVAILABLE) ? HIWORD(status) : LOWORD(status)) ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+}
+
 /* Points the module's imports of a function at a replacement and keeps the first original; returns how many. */
 static int patch_imports(HMODULE module, const char *function, void *replacement, void **original)
 {
@@ -492,7 +543,15 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         if (!real) return FALSE;
         replace_snapshot_function(snapshot_functions[i], real);
     }
-    int patched = patch_imports(program, "WaitNamedPipeW", (void *)patient_wait, (void **)&original_wait);
+    int patched = 0;
+    /* First, so that the replacements below go through it. */
+    if (notice_install()) {
+        void *original = NULL;
+        notice_forget_thread();
+        patched += 1 + patch_imports(program, "WriteProcessMemory", (void *)noticed_write, &original);
+        patched += patch_imports(program, "NtWriteVirtualMemory", (void *)noticed_nt_write, &original);
+    }
+    patched += patch_imports(program, "WaitNamedPipeW", (void *)patient_wait, (void **)&original_wait);
     for (size_t i = 0; i < sizeof(snapshot_functions) / sizeof(snapshot_functions[0]); i++) {
         void *original = NULL, *replacement = (void *)replace_snapshot_function(snapshot_functions[i], NULL);
         patched += patch_imports(program, snapshot_functions[i], replacement, &original);
@@ -502,6 +561,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
     patched += patch_imports(program, "WriteProcessMemory", (void *)unlocking_write, (void **)&original_write);
     patched += patch_imports(program, "VirtualAllocEx", (void *)near_alloc, (void **)&original_alloc);
     patched += patch_imports(program, "OpenProcess", (void *)notifying_open, (void **)&original_open);
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (user) patched += patch_imports(user, "NtUserMsgWaitForMultipleObjectsEx", (void *)prompt_msg_wait, (void **)&original_msg_wait);
     /* Failing the attach unloads the library: the starter logs that nothing was patched. */
     return patched > 0;
 }

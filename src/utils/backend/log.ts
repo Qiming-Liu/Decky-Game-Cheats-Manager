@@ -13,6 +13,8 @@ export const getLogExportDirectory = callable<[], string>("get_log_export_direct
 /** Whether the plugin wrote the game's PROTON_LOG, so it may take it out again. */
 export const getProtonLogOwned = callable<[appId: string], boolean>("get_proton_log_owned");
 export const setProtonLogOwned = callable<[appId: string, owned: boolean], { success: boolean; error?: string }>("set_proton_log_owned");
+/** Deletes Proton logs older than a day that the plugin's PROTON_LOG caused. */
+export const cleanProtonLogs = callable<[], void>("clean_proton_logs");
 const logFrontendCall = callable<[level: string, message: string], void>("log_frontend");
 
 // Lines the backend could not take (it crashed, restarts, or is stopping) wait

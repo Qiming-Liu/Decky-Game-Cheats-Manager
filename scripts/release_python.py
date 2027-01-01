@@ -28,11 +28,28 @@ class StripDocstrings(ast.NodeTransformer):
     visit_AsyncFunctionDef = strip
 
 
+def no_location_linetable(code: types.CodeType) -> bytes:
+    """A line table that gives every instruction "no location".
+
+    An empty table hides source lines too, but Python 3.14 then raises
+    StopIteration while formatting any traceback through this code, which breaks
+    logger.exception and replaces the original error of a failed RPC.
+    Each entry covers up to eight code units: 0x80 | (15 << 3) | (length - 1).
+    """
+    units = len(code.co_code) // 2
+    table = bytearray()
+    while units:
+        length = min(units, 8)
+        table.append(0x80 | (15 << 3) | (length - 1))
+        units -= length
+    return bytes(table)
+
+
 def strip_metadata(code: types.CodeType) -> types.CodeType:
     return code.replace(
         co_consts=tuple(strip_metadata(value) if isinstance(value, types.CodeType) else value
                         for value in code.co_consts),
-        co_linetable=b"", co_firstlineno=1,
+        co_linetable=no_location_linetable(code), co_firstlineno=1,
     )
 
 
@@ -63,13 +80,12 @@ def packed_loader(source: bytes, filename: str, *, strip_debug: bool = True) -> 
 
 def protect_python(path: Path, root: Path):
     filename = path.relative_to(root).as_posix()
+    if filename == "main.py":
+        # Decky's entry point ships exactly as in the repository.
+        return
     # Third-party packages can depend on their docstrings or line metadata.
     strip_debug = "_vendor" not in path.relative_to(root).parts
     loader = packed_loader(path.read_bytes(), filename, strip_debug=strip_debug)
-    if filename == "main.py":
-        # Decky requires this source entry point; the implementation stays packed.
-        path.write_text(loader, encoding="utf-8")
-        return
     code = compile_release(loader.encode(), filename)
     header = importlib.util.MAGIC_NUMBER + struct.pack("<III", 0, 0, 0)
     path.with_suffix(".pyc").write_bytes(header + marshal.dumps(code))

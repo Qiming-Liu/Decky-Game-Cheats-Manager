@@ -5,6 +5,7 @@ English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 ![DeckyGCM](docs/images/cover.png)
 
 [![Release](https://img.shields.io/github/v/release/Qiming-Liu/Decky-Game-Cheats-Manager?label=release)](https://github.com/Qiming-Liu/Decky-Game-Cheats-Manager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Qiming-Liu/Decky-Game-Cheats-Manager/total?label=downloads)](https://github.com/Qiming-Liu/Decky-Game-Cheats-Manager/releases)
 [![License: GPL 3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for managing
@@ -19,12 +20,16 @@ not GitHub's **Source code (zip)**.
 
 ## Using the plugin
 
-The Quick Access panel shows how to open a game's page, links to **Advanced settings**
-and **About**, and the downloads in progress. While a game runs with a Cheat Table, it
-shows that table's switches instead (see [Cheat Tables](#cheat-tables)).
+The Quick Access panel always shows how to open a game's page at the top. Below are
+links to **Advanced settings** and **About**, and the downloads in progress. While a game
+runs with a Cheat Table, that table's switches take the place of the links
+(see [Cheat Tables](#cheat-tables)). While any game
+runs with Proton, you can also search for a trainer there, choose one you have already
+downloaded or any `.exe` or `.bat` file, or open Cheat Engine without a table. It starts
+right away; the launch options stay as they are.
 
-Trainers are stored in `~/DeckyGCM/` by default; the folder can be changed in
-**Advanced settings**.
+Trainers are stored in `~/DeckyGCM/`. A library an earlier version kept in another folder is
+moved there, and the launch options of every game that uses it are updated.
 
 Each game (or non-Steam shortcut) gets one folder there, named after the game and its
 app ID, with one folder per downloaded trainer inside:
@@ -49,9 +54,9 @@ effect the next time the game starts.
 
 1. **Trainers**: the bar at the top shows which trainer opens with the game; select a
    row to use that trainer instead, or turn it off. Downloads show their progress here
-   and a finished download is selected automatically when none is selected yet.
-   **Search** searches the catalog for this game (shown right away when the game
-   has no trainer). **Local file** uses an `.exe`, `.bat`, `.ct` or `.cetrainer` where
+   and a finished download is selected automatically in place of the one in use, or
+   added to it when several trainers are allowed.
+   **Search** searches the catalog for this game. **Local file** uses an `.exe`, `.bat`, `.ct` or `.cetrainer` where
    it is; nothing is copied, and a file that was moved is marked so it can be selected
    again.
 
@@ -69,7 +74,7 @@ effect the next time the game starts.
    game. A new option is one variable, prefix command or game argument; its kind is
    detected as you type. Words in the launch options that nothing else recognizes are
    collected as one **User launch options** row. Defaults include presets for LSFG frame
-   generation (`~/lsfg`), the OptiScaler patch (`~/fgmod/fgmod`, and its uninstaller),
+   generation (`~/.lsfg`, or `~/lsfg` with its older versions), the OptiScaler patch (`~/fgmod/fgmod`, and its uninstaller),
    and [MAKO](https://github.com/eugeniosegala/MAKO) (`~/.local/bin/mako-run`). The tab
    also shows the exact launch options Steam receives.
 
@@ -110,6 +115,9 @@ Release ZIPs differ from this repository in a few ways:
 - **Native helpers.** The small Windows helpers in `bin/` are built from
   [`native/`](native/) with `scripts/build_native.sh`. They start trainers inside the
   game's Proton prefix and work around Wine issues on ARM.
+- **7-Zip.** `bin/` also has the official [7-Zip](https://www.7-zip.org) for Linux, to
+  unpack 7z and RAR trainers on systems that cannot. Its RAR code comes from unRAR and
+  may not be used to develop a RAR (WinRAR) compatible archiver.
 
 ## Special thanks
 
@@ -119,4 +127,5 @@ trainer search and download functionality that makes DeckyGCM possible.
 
 ## License
 
-GPL-3.0, same as upstream Game Cheats Manager.
+GPL-3.0, same as upstream Game Cheats Manager. The bundled 7-Zip has its own licence,
+in `bin/7zz-LICENSE.txt` of the release.

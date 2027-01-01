@@ -5,7 +5,7 @@ import { isTable, launcherPrograms, trainerCommand } from "../domain/trainerComm
 import { readLaunchOptions } from "../domain/steam";
 import { getLauncherPaths, getTrainerStatus } from "../utils/backend";
 
-/** A running game that started trainers through the launcher, and the table among them, if any. */
+/** A running game, the trainers it started through the launcher, and the table among them, if any. */
 export interface RunningGame {
   appId: string; name: string; programs: string[]; table?: string;
   /** Steam does not report the game as running; the backend named it from its running trainers. */
@@ -14,7 +14,7 @@ export interface RunningGame {
 export interface RunningTable extends RunningGame { table: string }
 
 /**
- * The running game whose launch options start trainers: the Quick Access
+ * The running game and the trainers its launch options start: the Quick Access
  * panel shows how they are doing, and a table's switches. Steam has no event
  * for this, so the running game is checked every two seconds while the panel
  * is mounted. (The in-game overlay has its own Quick Access window, whose
@@ -53,7 +53,9 @@ export function useRunningGame(): RunningGame | undefined {
         setRunning(previous => found.length && status.app_id
           ? previous?.appId === status.app_id ? previous
             : { appId: status.app_id, name: "", programs: found, table: found.find(isTable), untracked: true }
-          : undefined);
+          : !appId ? undefined
+          : previous?.appId === appId && !previous.programs.length ? previous
+          : { appId, name: app?.display_name || "", programs: [] });
       } catch {
         // Steam or the backend did not answer; the next check tries again.
       }

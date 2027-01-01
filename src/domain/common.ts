@@ -4,7 +4,8 @@ import { LaunchOptions } from "./options";
 // Common settings keep no state of their own: everything shown is read from,
 // and written to, the launch-option text.
 
-export const TOGGLES: readonly { id: string; name: string; value: string }[] = data.toggles;
+/** `also`: other values that mean on, e.g. the one written with a trainer (setProtonLog). */
+export const TOGGLES: readonly { id: string; name: string; value: string; also?: string[] }[] = data.toggles;
 export type ToggleId = string;
 
 export const LANGUAGE_NAMES: readonly string[] = data.language_names;
@@ -33,8 +34,9 @@ export function readCommon(source: string): CommonState {
   const occupied = {} as Record<ToggleId, boolean>;
   for (const item of TOGGLES) {
     const value = options.getEnvironment(item.name);
-    toggles[item.id] = options.hasEnvironment(item.name) && value === item.value;
-    occupied[item.id] = options.hasEnvironment(item.name) && value !== item.value;
+    const ours = value !== undefined && [item.value, ...item.also ?? []].includes(value);
+    toggles[item.id] = options.hasEnvironment(item.name) && ours;
+    occupied[item.id] = options.hasEnvironment(item.name) && !ours;
   }
   return {
     toggles, occupied,

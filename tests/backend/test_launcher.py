@@ -43,8 +43,8 @@ class LauncherTest(unittest.TestCase):
         # Hidden, so the library does not list it as a trainer.
         self.assertEqual(trainer_library.scan()["trainers"], [])
         # Without a writable library, new launch options use the old place.
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.root / "launch.bat" / "x")})
-        self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
+        with patch.object(library_settings, "DEFAULT_DIRECTORY", str(self.root / "launch.bat" / "x")):
+            self.assertEqual(launcher.script(), {"path": str(self.root / "launch.bat"), "legacy": []})
 
     def test_pollers_get_the_paths_without_writing_anything(self):
         self.assertEqual(launcher.paths(), {"path": str(self.library.resolve() / ".gcm.bat"),
@@ -52,34 +52,32 @@ class LauncherTest(unittest.TestCase):
         self.assertFalse((self.root / "launch.bat").exists())
         self.assertFalse(self.library.exists())
 
-    def test_the_library_folder_is_read_without_waiting_for_a_migration(self):
-        import threading
-        self.assertEqual(library_settings.directory(), str(self.library))
-        moved = self.root / "moved"
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(moved)})
-        holding, release = threading.Event(), threading.Event()
-        def migrate():
-            with library_settings.LOCK:
-                holding.set()
-                release.wait(5)
-        worker = threading.Thread(target=migrate)
-        worker.start()
-        try:
-            holding.wait(5)
-            self.assertEqual(library_settings.directory(), str(moved))
-        finally:
-            release.set()
-            worker.join()
-
     def test_relative_programs_start_from_the_script_folder(self):
-        self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%~1"\r\n', self.read())
+        self.assertIn('if not "%GCM_PROGRAM:~1,1%"==":" set "GCM_PROGRAM=%~dp0%GCM_PROGRAM_NAME%"\r\n', self.read())
+
+    def test_the_space_before_an_argument_is_taken_off(self):
+        text = self.read()
+        for name, argument in (("GCM_PROGRAM", 1), ("GCM_CE", 2)):
+            self.assertIn(f'set "{name}=%~{argument}"\r\nif "%{name}:~0,1%"==" " set "{name}=%{name}:~1%"\r\n'
+                          f'set "{name}_NAME=%{name}%"\r\n', text)
+
+    def test_nothing_starts_once_the_plugin_is_uninstalled(self):
+        with patch.object(launcher, "PLUGIN_FILE", "/home/deck/homebrew/plugins/DeckyGCM/plugin.json"):
+            plugins = "Z:\\home\\deck\\homebrew\\plugins"
+            text = self.read()
+            line = f'if exist "{plugins}\\*" if not exist "{plugins}\\DeckyGCM\\plugin.json" goto :eof\r\n'
+            self.assertIn(line, text)
+            self.assertLess(text.index(line), text.index("launcher: started"))
+        # A path the ASCII script cannot name leaves the check out.
+        with patch.object(launcher, "PLUGIN_FILE", "/home/\u7528\u6237/plugins/DeckyGCM/plugin.json"):
+            self.assertNotIn("plugin.json", self.read())
 
     def test_script_follows_the_shared_settings(self):
         text = self.read()
         self.assertIn('start "" /d "%GCM_FOLDER%" "%GCM_PROGRAM%"\r\ngoto started\r\n', text)
         self.assertIn(':started\r\ngoto :eof', text)
         # Tables are handed to Cheat Engine, named by the --ce pair before the programs.
-        self.assertIn('if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"\r\n', text)
+        self.assertIn('if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%GCM_CE_NAME%"\r\n', text)
         self.assertIn('if /i "%GCM_TYPE%"==".ct" goto table\r\n', text)
         self.assertIn(f'if not exist "%GCM_CE_DIR%{cheat_engine.MANAGED_MARKER}" goto started\r\n', text)
         # Cheat Engine is told the table, and where to log, by ASCII short paths.
@@ -102,18 +100,26 @@ class LauncherTest(unittest.TestCase):
                       '>nul 2>&1 && set "GCM_UNSIGN=1"\r\n', text)
         self.assertIn('if defined GCM_UNSIGN "%GCM_START%" --ce "%GCM_CE%" && goto started\r\n'
                       'if not defined GCM_UNSIGN "%GCM_START%" --ce "%GCM_CE%" "%GCM_PROGRAM%" && goto started\r\n'
+                      'if errorlevel 2 goto started\r\n'
                       ':direct\r\nif defined GCM_UNSIGN start "" /d "%GCM_CE_DIR%" "%GCM_CE%"\r\n'
                       'if not defined GCM_UNSIGN start "" /d "%GCM_CE_DIR%" "%GCM_CE%" "%GCM_PROGRAM%"\r\n:started', text)
+        # Without a table: the same preparations, and the exit code of the starter is the script's.
+        self.assertIn('if "%~1"=="--alone" goto alone\r\n', text)
+        alone = text.index(":alone\r\n")
+        self.assertLess(alone, text.index('set "LANG='))
+        self.assertLess(alone, text.index('set "GCM_STARTER='))
+        self.assertIn('if defined GCM_ALONE "%GCM_START%" --ce "%GCM_CE%"\r\nif defined GCM_ALONE goto :eof\r\n', text)
         self.assertNotIn("ping", text)
         plugin_settings.update({"launch_delay": 10, "allow_multiple": True})
         text = self.read()
-        self.assertIn("ping -n 11 127.0.0.1 >nul", text)
+        self.assertIn("if not defined GCM_GAME_RUNNING ping -n 11 127.0.0.1 >nul", text)
         self.assertNotIn(':started\r\ngoto :eof', text)
         self.assertTrue(text.endswith("shift\r\ngoto next\r\n"))
 
     def test_a_library_without_an_ascii_path_is_named_through_a_link(self):
         library = self.root / "修改器"
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(library)})
+        patcher = patch.object(library_settings, "DEFAULT_DIRECTORY", str(library))
+        patcher.start()
         try:
             (self.root / "probe").symlink_to(self.root, target_is_directory=True)
         except OSError:
@@ -122,17 +128,17 @@ class LauncherTest(unittest.TestCase):
         link = Path(launcher.ALIAS)
         self.assertEqual(link.resolve(), library.resolve())
         alias = "Z:" + str(link).replace("/", "\\") + "\\"
-        self.assertIn(f'set "GCM_HOME={alias}"\r\n', text)
+        self.assertIn(f'set "GCM_HOME={alias}"\r\nset "GCM_TRAINER=1"\r\n', text)
         # Cheat Engine starts through it, and everything Lua opens goes through it:
         # the bridge folder, the starter, the log, a library table.
-        self.assertIn('if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%~2"\r\n'
-                      'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%~2"\r\n', text)
+        self.assertIn('if defined GCM_HOME if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%GCM_HOME%%GCM_CE_NAME%"\r\n'
+                      'if not "%GCM_CE:~1,1%"==":" set "GCM_CE=%~dp0%GCM_CE_NAME%"\r\n', text)
         self.assertIn('if defined GCM_HOME set "GCM_RUNTIME=%GCM_HOME%.gcm-runtime"\r\n', text)
         self.assertIn('if defined GCM_HOME set "GCM_STARTER=%GCM_HOME%.gcm-start.exe"\r\n', text)
         self.assertIn('if defined GCM_PROGRAM_HOME for %%i in ("%GCM_PROGRAM_HOME%") do set "GCM_TABLE=%%~si"', text)
         # The old place keeps the plain script; an ASCII library again drops the link.
         self.assertIn('set "GCM_HOME="\r\n', (self.root / "launch.bat").read_bytes().decode("ascii"))
-        library_storage.write_json(library_settings.SETTINGS_PATH, {"directory": str(self.library)})
+        patcher.stop()
         launcher.script()
         self.assertFalse(link.is_symlink())
 
@@ -144,7 +150,8 @@ class LauncherTest(unittest.TestCase):
     def test_exe_programs_use_the_starter_beside_the_script(self):
         text = self.read()
         self.assertIn('set "GCM_START=%~dp0.gcm-start.exe"', text)
-        self.assertIn('if not exist "%GCM_START%" goto plain\r\n"%GCM_START%" "%GCM_PROGRAM%" && goto started\r\n', text)
+        self.assertIn('if not exist "%GCM_START%" goto plain\r\n"%GCM_START%" "%GCM_PROGRAM%" && goto started\r\n'
+                      'if errorlevel 2 goto started\r\n', text)
         # Every step is appended to the launch log beside the script.
         self.assertIn('echo %date% %time% launcher: started>>"%~dp0.gcm-launch.log"\r\n', text)
         copies = (self.root / ".gcm-start.exe", self.library / ".gcm-start.exe")

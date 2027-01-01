@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
 import library_games
@@ -15,25 +14,6 @@ from library_settings import LOCK, TRAINER_EXTENSIONS, directory
 from library_storage import METADATA, read_json
 
 WRONG_FILE = "Choose an .exe, .bat or .ct file."
-
-
-def set_directory(path: str) -> str:
-    if not path.strip():
-        raise ValueError("Choose an existing folder.")
-    target = Path(os.path.expanduser(path)).resolve(strict=True)
-    if not target.is_dir():
-        raise ValueError("Choose a folder, not a file.")
-    # Confirm that downloads can actually be installed here before saving.
-    with tempfile.TemporaryFile(dir=target):
-        pass
-    with LOCK:
-        source = Path(directory()).resolve()
-        if source == target:
-            return str(target)
-        if source.is_relative_to(target) or target.is_relative_to(source):
-            raise ValueError("library_nested")
-        library_transactions.migrate(source, target, lambda: library_settings.save_directory(str(target)))
-    return str(target)
 
 
 def cleanup_trash():
@@ -114,6 +94,11 @@ def entry(entry_id: str, expected_directory: str) -> dict:
     for item in scan()["trainers"]:
         if item["id"] == entry_id:
             return item
+    # scan() without a game leaves out a local file that lies in a library folder;
+    # the game it was chosen for still lists it.
+    for link in library_settings.links():
+        if library_settings.link_id(link) == entry_id:
+            return library_scan.linked_entry(link)
     raise ValueError("Trainer no longer exists. Refresh the library.")
 
 
@@ -143,6 +128,8 @@ def link_file(source: str, app_id: str, game_name: str, expected_directory: str)
         path = Path(source).expanduser().resolve(strict=True)
         if not path.is_file() or path.suffix.lower() not in TRAINER_EXTENSIONS:
             raise ValueError(WRONG_FILE)
+        if not library_settings.passable(str(path)):
+            raise ValueError("invalid_program_path")
         links = [item for item in library_settings.links()
                  if not (item["app_id"] == app_id and item["path"] == str(path))]
         links.append({"path": str(path), "app_id": app_id, "game_name": game_name})

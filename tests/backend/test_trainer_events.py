@@ -15,6 +15,7 @@ class TrainerEventsTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.file = Path(temporary.name) / ".gcm-events.log"
         self.addCleanup(trainer_events._sessions.clear)
+        self.addCleanup(trainer_events._beside.clear)
 
     def write(self, *lines):
         with open(self.file, "a", encoding="utf-8", newline="") as handle:
@@ -34,6 +35,15 @@ class TrainerEventsTest(unittest.TestCase):
         self.assertEqual(trainer_events.box_titles("413150", [self.file]), frozenset())
         trainer_events.begin("413150", ["/t/Trainer.exe"], now=1000 + trainer_events.SESSION_MARGIN)
         self.assertEqual(trainer_events.box_titles("413150", [self.file]), frozenset({"Error Message"}))
+
+    def test_boxes_of_a_program_beside_the_game_are_known_but_not_shown(self):
+        self.write("1000\t50\tbox\tTrainer.exe\tError Message\\nAddress not found")
+        self.assertEqual(trainer_events.box_titles("620", [self.file]), frozenset())
+        trainer_events.beside("620", now=1000)
+        self.assertEqual(trainer_events.box_titles("620", [self.file]), frozenset({"Error Message"}))
+        trainer_events.begin("620", ["/t/a.exe"], now=1000)
+        with patch.object(trainer_events.launch_check, "find_processes", return_value=[]):
+            self.assertEqual(trainer_events.status("620", [self.file])["events"], [])
 
     def test_only_the_running_games_session_is_shown(self):
         self.write("100\t40\tstarted\told.exe\t", "1000\t50\tstarted\tTrainer.exe\t", "1031\t50\tnowindow\tTrainer.exe\t30")

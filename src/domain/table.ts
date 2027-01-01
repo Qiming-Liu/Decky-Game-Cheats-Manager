@@ -54,18 +54,20 @@ export const isScriptEntry = (entry: Pick<TableEntry, "type" | "value">): boolea
  * Why the bridge says an entry failed (resources/decky_gcm.lua). "activate"
  * comes from an older bridge and means the same as "rejected".
  */
-export type EntryFailure = "detached" | "exited" | "rejected" | "error" | "value";
+export type EntryFailure = "detached" | "exited" | "rejected" | "error" | "value" | "invalid";
 
 export function entryFailure(error: string | undefined): EntryFailure | undefined {
   if (!error) return undefined;
-  if (error === "detached" || error === "exited" || error === "error" || error === "value") return error;
+  if (error === "detached" || error === "exited" || error === "error" || error === "value" || error === "invalid") return error;
   return "rejected";
 }
 
 /** What the panel says about the bridge to Cheat Engine. */
 export type BridgeStatus = "attached" | "notAttached" | "noReply" | "starting";
 
-export function bridgeStatus(state: { pid?: number } | null, waitedSeconds: number, noReplyAfter: number): BridgeStatus {
+export function bridgeStatus(state: { pid?: number; age?: number } | null, waitedSeconds: number, noReplyAfter: number): BridgeStatus {
+  // A Cheat Engine that stopped leaves its last state behind.
+  if (state && (state.age ?? 0) >= noReplyAfter) return "noReply";
   if (state?.pid) return "attached";
   if (state) return "notAttached";
   return waitedSeconds >= noReplyAfter ? "noReply" : "starting";

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from unittest.mock import patch
 import tempfile
 import unittest
@@ -185,20 +187,19 @@ class TableTest(unittest.TestCase):
         state = ct_bridge.state(str(self.table))
         self.assertEqual((state["attached"], state["last_n"]), ("eldenring.exe", 2))
         self.assertGreaterEqual(state["age"], 0)
-        # Starting again drops the old commands, but Cheat Engine still runs and
-        # remembers the last number: a new session never reuses one.
-        ct_bridge.start(str(self.table))
+        # The panel opening again in the same session keeps a command just sent.
+        ct_bridge.start(str(self.table), keep_live=True)
+        self.assertEqual(len((runtime / ct_bridge.COMMANDS).read_text(encoding="utf-8").splitlines()), 2)
+        self.assertEqual(ct_bridge.state(str(self.table))["pid"], 7)
+        # One Cheat Engine stopped writing belongs to an earlier session.
+        old = time.time() - ct_bridge.STATE_FRESH - 5
+        os.utime(runtime / ct_bridge.STATE, (old, old))
+        ct_bridge.start(str(self.table), keep_live=True)
+        # Its commands are dropped, but Cheat Engine may still run and
+        # remember the last number: a new session never reuses one.
         self.assertEqual((runtime / ct_bridge.COMMANDS).read_text(encoding="utf-8"), "")
         self.assertGreater(ct_bridge.send(str(self.table), {"all": False}), second)
         self.assertIsNone(ct_bridge.state(str(self.table)))
-        ct_bridge.stop(str(self.table))
-        self.assertFalse(runtime.exists())
-        # Only the bridge's own files are removed: anything else in the folder stays.
-        ct_bridge.start(str(self.table))
-        self.assertGreater(ct_bridge.send(str(self.table), {"all": True}), second + 1)
-        (runtime / "notes.txt").write_text("mine", encoding="utf-8")
-        ct_bridge.stop(str(self.table))
-        self.assertEqual([file.name for file in runtime.iterdir()], ["notes.txt"])
 
     def test_attach_takes_cheat_engines_own_list_and_stops_once_attached(self):
         proc = self.root / "proc"

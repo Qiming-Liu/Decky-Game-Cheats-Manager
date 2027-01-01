@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import decky
@@ -28,6 +29,8 @@ import library_settings
 # The starter follows a program for 30 seconds; a little more for its last line.
 WATCH_SECONDS = 35
 MAX_LINES = 200
+# The first line the script writes at each start (launcher.py).
+STARTED = "launcher: started"
 PROC = Path("/proc")
 # Only these are read from a trainer's environment; XAUTHORITY is passed to xprop, never logged.
 ENVIRONMENT = ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID", "DISPLAY")
@@ -36,7 +39,10 @@ _REAPER_APP = re.compile(r"\bAppId=(\d+)")
 
 _stop = threading.Event()
 _lock = threading.Lock()
-_watching: set[str] = set()
+# The check that waits for each game: a new start of the same game replaces it.
+_watching: dict[str, threading.Event] = {}
+# When the launch log last held lines: one start checked under two app IDs shares them.
+_taken_at = float("-inf")
 
 
 def log_files() -> list[Path]:
@@ -65,6 +71,12 @@ def take_lines(files: list[Path]) -> list[str]:
     return lines[-MAX_LINES:]
 
 
+def split_starts(lines: list[str]) -> tuple[list[str], list[str]]:
+    """The lines of earlier starts nobody read, and those of the newest: each start begins with the script's."""
+    begin = max((index for index, line in enumerate(lines) if line.endswith(STARTED)), default=0)
+    return lines[:begin], lines[begin:]
+
+
 def _read(pid: str, name: str, proc: Path) -> bytes:
     try:
         return (proc / pid / name).read_bytes()
@@ -90,16 +102,38 @@ def _parent(pid: str, proc: Path) -> str:
         return ""
 
 
-def reaper_app(pid: str, proc: Path = PROC) -> str | None:
-    """The app ID of the Steam reaper above `pid`, "" for one without, None without a reaper."""
+def reaper(pid: str, proc: Path = PROC) -> str | None:
+    """The process ID of the Steam reaper above `pid`, or None."""
     for _ in range(64):
         if _read(pid, "comm", proc).strip() == b"reaper":
-            match = _REAPER_APP.search(_read(pid, "cmdline", proc).replace(b"\0", b" ").decode(errors="replace"))
-            return match.group(1) if match else ""
+            return pid
         pid = _parent(pid, proc)
         if not pid or pid in ("0", "1"):
             return None
     return None
+
+
+def reaper_app(pid: str, proc: Path = PROC) -> str | None:
+    """The app ID of the Steam reaper above `pid`, "" for one without, None without a reaper."""
+    found = reaper(pid, proc)
+    if found is None:
+        return None
+    match = _REAPER_APP.search(_read(found, "cmdline", proc).replace(b"\0", b" ").decode(errors="replace"))
+    return match.group(1) if match else ""
+
+
+def steam_launches(proc: Path = PROC) -> list[str]:
+    """The app IDs of the games Steam's reapers run now."""
+    found = set()
+    try:
+        pids = [entry.name for entry in proc.iterdir() if entry.name.isdigit()]
+    except OSError:
+        return []
+    for pid in pids:
+        app = reaper_app(pid, proc) if _read(pid, "comm", proc).strip() == b"reaper" else None
+        if app:
+            found.add(app)
+    return sorted(found)
 
 
 def _base(word: str) -> str:
@@ -148,50 +182,75 @@ def _describe(process: dict) -> str:
     return f"{process['name']} pid {process['pid']}: {values}; {owner}"
 
 
-def check(app_id: str, programs: list[str], tool: str):
-    """Logs what the launch log and the system show of the game's trainers."""
+def check(app_id: str, programs: list[str], tool: str, through_launcher: bool = True):
+    """Logs what the launch log and the system show of the game's trainers. Only what
+    is really missing is a warning: a command that skips the launcher leaves no record,
+    and a trainer ends with its game."""
+    global _taken_at
     logger = decky.logger
     header = f"Trainer launch for app {app_id}" + (f" ({tool})" if tool else "")
-    lines = take_lines(log_files())
+    earlier, lines = split_starts(take_lines(log_files()))
+    for line in earlier:
+        logger.info("Earlier trainer launch: %s", line)
     for line in lines:
         logger.info("%s: %s", header, line)
-    if not lines:
+    if lines:
+        _taken_at = time.monotonic()
+    elif through_launcher and time.monotonic() - _taken_at > WATCH_SECONDS:
         logger.warning("%s: the launcher left no record; Proton did not run it, or it could not write its log", header)
     processes = find_processes(programs)
     if not processes:
-        logger.warning("%s: no trainer process runs (%s)", header, ", ".join(sorted({_base(p) for p in programs})))
+        names = ", ".join(sorted({_base(p) for p in programs}))
+        if app_id in steam_launches():
+            logger.warning("%s: no trainer process runs (%s)", header, names)
+        else:
+            logger.info("%s: the game has already ended, and its trainers with it (%s)", header, names)
         return
     for process in processes:
         logger.info("%s: %s", header, _describe(process))
     logger.info("%s: gamescope: %s", header, gamescope_windows(processes[0]["environment"]))
 
 
-def _run(app_id: str, programs: list[str], tool: str):
+def _run(app_id: str, programs: list[str], tool: str, through_launcher: bool, replaced: threading.Event):
     try:
         delay = plugin_settings.load().get("launch_delay", 0)
-        if not _stop.wait(WATCH_SECONDS + (delay if isinstance(delay, int) else 0)):
-            check(app_id, programs, tool)
+        if not replaced.wait(WATCH_SECONDS + (delay if isinstance(delay, int) else 0)):
+            check(app_id, programs, tool, through_launcher)
     except Exception:  # A diagnostic must never take the plugin down.
         decky.logger.exception("Checking the trainer launch for app %s failed", app_id)
     finally:
         with _lock:
-            _watching.discard(app_id)
+            if _watching.get(app_id) is replaced:
+                del _watching[app_id]
 
 
-def watch(app_id: str, programs: list, tool: str = ""):
-    """Checks the game's trainers once the starter has followed them."""
+def watch(app_id: str, programs: list, tool: str = "", through_launcher: bool = True):
+    """Checks the game's trainers once the starter has followed them. A game started
+    again meanwhile is checked for its new start only: the log holds both, and what the
+    first one wrote is told apart there (split_starts)."""
     if not isinstance(app_id, str) or not app_id.isdigit():
         raise ValueError("Invalid app ID.")
     programs = [program for program in programs if isinstance(program, str) and program]
     if not programs:
         return
     with _lock:
-        if app_id in _watching or _stop.is_set():
+        if _stop.is_set():
             return
-        _watching.add(app_id)
-    threading.Thread(target=_run, args=(app_id, programs, str(tool or "")), name=f"launch-check-{app_id}",
-                     daemon=True).start()
+        if app_id in _watching:
+            _watching[app_id].set()
+        replaced = _watching[app_id] = threading.Event()
+    threading.Thread(target=_run, args=(app_id, programs, str(tool or ""), bool(through_launcher), replaced),
+                     name=f"launch-check-{app_id}", daemon=True).start()
+
+
+def busy() -> bool:
+    """Whether a check still waits to read the launch log."""
+    with _lock:
+        return bool(_watching)
 
 
 def stop():
     _stop.set()
+    with _lock:
+        for replaced in _watching.values():
+            replaced.set()

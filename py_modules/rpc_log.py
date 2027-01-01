@@ -40,5 +40,12 @@ class LogRpc:
         except (OSError, ValueError) as error:
             return {"success": False, "error": str(error)}
 
+    async def clean_proton_logs(self):
+        """A game has ended: deletes old Proton logs the plugin caused."""
+        try:
+            await asyncio.to_thread(proton_log.clean, decky.DECKY_USER_HOME)
+        except OSError as error:
+            decky.logger.warning("Cannot clean up Proton logs: %s", error)
+
     async def log_frontend(self, level: str, message: str):
         plugin_log.log_frontend(decky.logger, level, message)

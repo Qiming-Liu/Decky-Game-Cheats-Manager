@@ -1,18 +1,23 @@
-# GitLab CI for the primary repository: checks only. The GitHub Actions
-# workflows in .github/ stay unchanged for the GitHub mirror.
+# GitLab CI for the primary repository. The GitHub Actions workflows in
+# .github/ stay unchanged for the GitHub mirror.
 #
-# Merge requests, pushes to main and manual runs (Build > Pipelines > Run
-# pipeline, or the API, e.g. glab ci run) build, type-check and test the plugin and build the trainer starter.
-# Releases are not made here: they are built and packaged locally, then uploaded
-# to GitLab. The native job's artifact (the starter and compatibility DLLs,
-# built with MinGW-w64) may be used for a release; download it from the
-# pipeline of the commit being released.
+# Merge requests, pushes to main and to version branches (e.g. 1.0.7), and
+# manual runs (Build > Pipelines > Run pipeline, or the API, e.g. glab ci run)
+# build, type-check and test the plugin and build the trainer starter. The
+# manual lockfile job refreshes pnpm-lock.yaml after a dependency change.
+#
+# Releases are not made here: they are built and packaged locally, then
+# uploaded to GitLab. Two artifacts may be used for that; download them from the
+# pipeline of the commit being released: the native job's (the starter and
+# compatibility DLLs, built with MinGW-w64) and the frontend job's release/,
+# the bundle as package_release.py ships it, for a machine without Node.
 
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^\d+\.\d+\.\d+$/
 
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
@@ -25,25 +30,33 @@ stages:
 default:
   image: python:3.14
 
+.node: &node
+  # Plus Node 22 and pnpm 9.
+  - |
+    set -eu
+    base="https://nodejs.org/dist/latest-v22.x"
+    curl -fsSLO "$base/SHASUMS256.txt"
+    file=$(grep -o "node-v[0-9.]*-linux-x64.tar.xz" SHASUMS256.txt)
+    curl -fsSLO "$base/$file"
+    grep " $file\$" SHASUMS256.txt | sha256sum -c -
+    tar -xJf "$file" -C /usr/local --strip-components=1
+    rm -f "$file" SHASUMS256.txt
+    npm install -g --silent pnpm@9
+
 frontend:
   stage: check
-  # Plus Node 22 and pnpm 9.
-  before_script:
-    - |
-      set -eu
-      base="https://nodejs.org/dist/latest-v22.x"
-      curl -fsSLO "$base/SHASUMS256.txt"
-      file=$(grep -o "node-v[0-9.]*-linux-x64.tar.xz" SHASUMS256.txt)
-      curl -fsSLO "$base/$file"
-      grep " $file\$" SHASUMS256.txt | sha256sum -c -
-      tar -xJf "$file" -C /usr/local --strip-components=1
-      rm -f "$file" SHASUMS256.txt
-      npm install -g --silent pnpm@9
+  before_script: *node
   script:
     - pnpm install --frozen-lockfile
     - pnpm exec tsc --noEmit
-    - node --test tests/frontend/*.test.mjs tests/tooling/*.test.mjs
+    - node --test tests/*.test.mjs tests/frontend/*.test.mjs tests/tooling/*.test.mjs
     - pnpm run build
+    - mkdir release
+    - node scripts/obfuscate_release.mjs dist/index.js release/index.js
+  artifacts:
+    name: deckygcm-dist
+    paths: [dist/, release/]
+    expire_in: 1 week
 
 backend:
   stage: check
@@ -51,6 +64,7 @@ backend:
     - pip install --quiet --root-user-action=ignore uv
   script:
     - bash scripts/vendor_deps.sh
+    - bash scripts/fetch_seven_zip.sh
     - python scripts/build_gcm_core.py
     - python -m py_compile main.py
     - find py_modules -path py_modules/_vendor -prune -o -name '*.py' -print0 | xargs -0 python -m py_compile
@@ -72,6 +86,19 @@ native:
       - bin/gcm-ce-context.dll
     expire_in: 3 months
 
+# Everything tests/do-not-break.test.mjs protects, with the tools the other
+# jobs lack: Lua for the Cheat Engine script, Wine for the trainer starter.
+do-not-break:
+  stage: check
+  image: node:22-trixie
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends lua5.3 gcc-mingw-w64-x86-64 wine wine64 xvfb procps >/dev/null
+    - npm install -g --silent pnpm@9
+  script:
+    - pnpm install --frozen-lockfile
+    - DO_NOT_BREAK=all node --test tests/do-not-break.test.mjs
+
 plugin-manifest:
   stage: check
   variables:
@@ -86,3 +113,17 @@ plugin-manifest:
           assert field in data, f"plugin.json missing required field: {field}"
       print("plugin.json OK:", data["name"])
       PY
+
+lockfile:
+  stage: check
+  when: manual
+  allow_failure: true
+  variables:
+    GIT_SUBMODULE_STRATEGY: none
+  before_script: *node
+  script:
+    - pnpm install --lockfile-only --no-frozen-lockfile
+  artifacts:
+    name: pnpm-lock
+    paths: [pnpm-lock.yaml]
+    expire_in: 1 week

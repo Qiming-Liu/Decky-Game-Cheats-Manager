@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 import threading
+import time
 
 import decky
 
@@ -14,6 +16,10 @@ SECRET_CONFIG_PATHS = (
 _lock = threading.RLock()
 _client = None
 _last_status = "unconfigured"
+# After a failed connection the authentication module refuses requests for a long
+# time, although no server asked it to. It is loaded again after this many seconds.
+OFFLINE_WAIT = 20
+_offline_since: float | None = None
 BUNDLED_AUTH_MODULE = "_gcm_core.auth"
 
 
@@ -25,14 +31,23 @@ class DataSourceUnavailable(RuntimeError):
 
 def reset():
     """Reload explicitly after configuration changes (also isolates tests)."""
-    global _client, _last_status
+    global _last_status
     with _lock:
-        _client, _last_status = None, "unconfigured"
+        _forget()
+        _last_status = "unconfigured"
+
+
+def _forget():
+    global _client, _offline_since
+    _client = _offline_since = None
+    sys.modules.pop(BUNDLED_AUTH_MODULE, None)
 
 
 def client():
     global _client, _last_status
     with _lock:
+        if _offline_since is not None and time.monotonic() - _offline_since >= OFFLINE_WAIT:
+            _forget()
         if _client is not None:
             return _client
         path = next((p for p in SECRET_CONFIG_PATHS if os.path.isfile(p)), None)
@@ -72,7 +87,7 @@ def is_configured():
 
 
 def get_signed_download_url(path_on_s3: str) -> str:
-    global _last_status
+    global _last_status, _offline_since
     client()
     import gcm_transport
     gcm_transport.clear_failure()
@@ -82,6 +97,7 @@ def get_signed_download_url(path_on_s3: str) -> str:
         if not isinstance(result, str) or not result.startswith("https://"):
             raise DataSourceUnavailable("Server returned no valid download URL", "invalid_response")
         _last_status = "ready"
+        _offline_since = None
         return result
     except DataSourceUnavailable as error:
         _last_status = error.code
@@ -96,6 +112,7 @@ def get_signed_download_url(path_on_s3: str) -> str:
             code, message = "rate_limited", "GCM server rate limit reached"
         elif isinstance(error, (gcm_transport.ConnectionError, gcm_transport.Timeout)) or (previous_failure and previous_failure[0] == "connection"):
             code, message = "connection_failed", "Could not connect to GCM server"
+            _offline_since = time.monotonic()
         elif status_code and status_code >= 500:
             code, message = "server_error", "GCM server request failed"
         elif isinstance(error, RuntimeError) and _last_status in {"connection_failed", "server_error", "rate_limited"}:

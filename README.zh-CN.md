@@ -5,6 +5,7 @@
 ![DeckyGCM](docs/images/cover.png)
 
 [![Release](https://img.shields.io/github/v/release/Qiming-Liu/Decky-Game-Cheats-Manager?label=release)](https://github.com/Qiming-Liu/Decky-Game-Cheats-Manager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Qiming-Liu/Decky-Game-Cheats-Manager/total?label=downloads)](https://github.com/Qiming-Liu/Decky-Game-Cheats-Manager/releases)
 [![License: GPL 3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
 
 一款 [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 插件，在 Steam Deck 上管理和下载游戏修改器，核心功能来自
@@ -16,9 +17,9 @@
 
 ## 使用方法
 
-快捷访问菜单里有打开游戏页面的指引、「高级设置」和「关于」的入口，以及正在进行的下载。游戏带着 Cheat Table 运行时，这里会改为显示这张表的开关（见 [Cheat Table](#cheat-table)）。
+快捷访问菜单最上面始终是打开游戏页面的指引，下面是「高级设置」和「关于」的入口，以及正在进行的下载。游戏带着 Cheat Table 运行时，两个入口的位置会改为显示这张表的开关（见 [Cheat Table](#cheat-table)）。游戏用 Proton 运行时，还可以在这里搜索修改器、选择已下载的修改器或 `.exe`、`.bat` 文件，也可以不带表启动 Cheat Engine。它们会直接在游戏中启动，不会改动启动选项。
 
-修改器默认存放在 `~/DeckyGCM/`，可以在「高级设置」里更换。
+修改器存放在 `~/DeckyGCM/`。旧版本里换过文件夹的，会自动搬回来，并更新所有相关游戏的启动项。
 
 每个游戏（或非 Steam 快捷方式）在这里有一个文件夹，以游戏名和 App ID 命名，里面每个下载的修改器各占一个文件夹：
 
@@ -36,15 +37,15 @@
 
 页面使用 Decky 原生的左侧导航，共五个部分。所有改动都写入游戏的 Steam 启动选项（非 Steam 快捷方式也支持），下次启动游戏时生效。
 
-1. **修改器**：顶部显示哪个修改器会随游戏启动；选中一行可改用那个修改器，也可以停用。下载进度显示在这里，没有选中修改器时，下载完成的会自动选中。
-   **搜索** 会在目录里搜索当前游戏（游戏还没有修改器时直接显示搜索）。**本地文件** 直接使用原位置的 `.exe`、`.bat`、`.ct` 或 `.cetrainer`，不会复制；文件被移动后会有标记，方便重新选择。
+1. **修改器**：顶部显示哪个修改器会随游戏启动；选中一行可改用那个修改器，也可以停用。下载进度显示在这里，下载完成的会自动选中，替换正在使用的；允许同时使用多个修改器时则一起使用。
+   **搜索** 会在目录里搜索当前游戏。**本地文件** 直接使用原位置的 `.exe`、`.bat`、`.ct` 或 `.cetrainer`，不会复制；文件被移动后会有标记，方便重新选择。
 
    ![雨中冒险 2 的修改器页，一个已下载的修改器随游戏启动](docs/images/game-trainers.png)
    ![雨中冒险 2 的修改器搜索结果](docs/images/game-search.png)
 2. **常用设置**：游戏语言（`LANG`、`HOST_LC_ALL`）、电脑模式（`SteamDeck=0`）、声音延迟（`PULSE_LATENCY_MSEC`），以及排查问题用的开关（`PROTON_USE_WINED3D`、`PROTON_NO_FSYNC`、关闭 Steam 覆盖层的 `LD_PRELOAD=""`、`PROTON_USE_SDL`、`PROTON_LOG`）和存档位置（`STEAM_COMPAT_DATA_PATH`）。插件不另存任何状态：每个开关都直接反映启动选项里的当前内容。
 
    ![常用设置页：语言、声音、存档位置和排查问题用的开关](docs/images/game-common-settings.png)
-3. **启动项**：所有游戏共用一个列表，可按游戏单独开关。新建的启动项可以是一个环境变量、前置命令或游戏参数，输入时自动识别类型。启动选项里其他功能都不认识的内容会归为一行 **用户启动项**。默认包含 LSFG 补帧（`~/lsfg`）、OptiScaler 补丁（`~/fgmod/fgmod` 及其卸载程序）和 [MAKO](https://github.com/eugeniosegala/MAKO)（`~/.local/bin/mako-run`）的预设。这一页还会显示 Steam 实际收到的启动选项。
+3. **启动项**：所有游戏共用一个列表，可按游戏单独开关。新建的启动项可以是一个环境变量、前置命令或游戏参数，输入时自动识别类型。启动选项里其他功能都不认识的内容会归为一行 **用户启动项**。默认包含 LSFG 补帧（`~/.lsfg`，旧版为 `~/lsfg`）、OptiScaler 补丁（`~/fgmod/fgmod` 及其卸载程序）和 [MAKO](https://github.com/eugeniosegala/MAKO)（`~/.local/bin/mako-run`）的预设。这一页还会显示 Steam 实际收到的启动选项。
 
    ![启动项页：Steam 实际收到的内容和全局预设](docs/images/game-launch-options.png)
 4. **高级设置**：所有游戏共用的设置：允许多开、开启延迟、对 Flatpak 或 AppImage 快捷方式跳过启动器检查、Cheat Engine 及其自动附加、存放路径和修改器目录。
@@ -65,6 +66,7 @@
 - **GCM 登录。** DeckyGCM 已获得 GCM 作者的授权，使用 GCM 服务器。修改器目录和下载都来自该服务器，登录它的文件由 GCM 作者私有，只在构建发布版时加入。从本仓库构建的版本没有它也能运行，但无法连接 GCM 服务器。
 - **打包代码。** 发布版里的 Python 和 JavaScript 经过打包，用来保护这份登录信息。它们的行为与这里的源码完全一致。
 - **原生辅助程序。** `bin/` 里的小型 Windows 辅助程序由 [`native/`](native/) 通过 `scripts/build_native.sh` 构建，用于在游戏的 Proton 环境里启动修改器，以及绕过 ARM 上的 Wine 问题。
+- **7-Zip。** `bin/` 里还带有官方的 Linux 版 [7-Zip](https://www.7-zip.org)，在系统自己解不开时解压 7z 和 RAR 修改器。其中的 RAR 代码来自 unRAR，不得用于开发与 RAR（WinRAR）兼容的压缩程序。
 
 ## 特别感谢
 
@@ -73,4 +75,4 @@
 
 ## 许可证
 
-GPL-3.0，与上游 Game Cheats Manager 相同。
+GPL-3.0，与上游 Game Cheats Manager 相同。内置的 7-Zip 使用它自己的许可证，见发布包里的 `bin/7zz-LICENSE.txt`。

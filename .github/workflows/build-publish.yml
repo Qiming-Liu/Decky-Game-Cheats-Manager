@@ -92,6 +92,9 @@ jobs:
       - name: Vendor Python dependencies
         run: bash scripts/vendor_deps.sh
 
+      - name: Fetch 7-Zip
+        run: bash scripts/fetch_seven_zip.sh
+
       - name: Build trainer starter
         run: |
           sudo apt-get update
@@ -101,7 +104,7 @@ jobs:
       - name: Verify
         run: |
           pnpm run typecheck
-          node --test tests/frontend/*.test.mjs tests/tooling/*.test.mjs
+          node --test tests/*.test.mjs tests/frontend/*.test.mjs tests/tooling/*.test.mjs
           python -m unittest discover -s tests -v
 
       - name: Inject GCM data-source secrets

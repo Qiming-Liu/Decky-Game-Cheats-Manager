@@ -42,14 +42,17 @@ class CatalogRpc:
     async def check_database_update(self):
         return await self._refresh_database(False)
 
-    async def search_trainers(self, keyword: str, lang: str = "en"):
+    async def search_trainers(self, keyword: str, lang: str = "en", app_id: str = ""):
+        """`app_id` is the Steam game the keyword names; empty when the player searches for something else."""
         try:
-            results = await asyncio.to_thread(trainer_search.search, keyword, "zh" if lang == "zh" else "en")
+            names = await asyncio.to_thread(trainer_search.names_of, app_id)
+            results = await asyncio.to_thread(trainer_search.search_game, keyword, "zh" if lang == "zh" else "en", names)
         except trainer_search.SearchError as e:
             return {"success": False, "error": str(e), "results": []}
         search_cache.remember(results)
         return {
             "success": True,
+            "names": names,
             "results": [
                 {k: t.get(k, "") for k in ("id", "trainer_name", "game_name", "origin", "version", "author", "table")}
                 for t in results

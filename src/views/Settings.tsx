@@ -1,10 +1,13 @@
 import { isActiveJob } from "../domain/trainerList";
 import { Focusable, Navigation, PanelSection, PanelSectionRow, useQuickAccessVisible } from "@decky/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cancelDownload, cleanupTrash } from "../utils/backend";
 import { trackDownload, useDownloads } from "../hooks/useDownloads";
+import { focusFirst } from "../hooks/useKeepFocus";
 import { refreshUpdate, useUpdate } from "../hooks/useUpdate";
 import { type RunningTable, useRunningGame } from "../hooks/useRunningTable";
+import InGame from "./InGame";
+import { endNote, PanelNote, usePanelNote } from "./PanelNote";
 import TablePanel from "./TablePanel";
 import TrainerStatus from "./TrainerStatus";
 import { useGameEnvironment } from "../hooks/useGameEnvironment";
@@ -17,9 +20,12 @@ import { ChevronRightIcon, CrossIcon, GearIcon, InfoIcon, LibraryIcon, PluginIco
 import { UpdateDot } from "./update";
 
 /**
- * The Quick Access panel: how to open a game page, the way to the settings
- * and running downloads. While a game runs with trainers, what they did comes
- * first; with a table, the table's switches take the place of the first two.
+ * The Quick Access panel. How to open a game page always stays at the very top,
+ * whatever runs. Below it stands a note that waits for an answer (PanelNote),
+ * alone; otherwise, while a game runs with trainers, comes what they did,
+ * then a table's switches, then starting a trainer or program beside the game
+ * (InGame). The way to the settings, left out beside a table, and running
+ * downloads come last.
  */
 export default function Settings() {
   const t = useTranslations();
@@ -35,7 +41,21 @@ export default function Settings() {
   const active = useDownloads().filter(isActiveJob);
   const game = useRunningGame();
   const running = game?.table ? game as RunningTable : undefined;
-  const environment = useGameEnvironment(game?.appId, game?.programs ?? [], "", Boolean(game));
+  const environment = useGameEnvironment(game?.programs.length ? game.appId : undefined, game?.programs ?? [], "", Boolean(game?.programs.length));
+  const note = usePanelNote();
+  useEffect(() => {
+    if (note?.table && note.table !== running?.table) endNote(note, "cancel");
+  }, [note, running?.table]);
+  // An answered note takes the focused button with it; the panel's first control takes the focus (see InGame).
+  const content = useRef<HTMLDivElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    const answered = asked.current && !note;
+    asked.current = Boolean(note);
+    if (!answered) return;
+    const timer = window.setTimeout(() => focusFirst(content.current), 50);
+    return () => window.clearTimeout(timer);
+  }, [note]);
   async function cancel(jobId: string, appId: string) {
     setCancelling(previous => new Set(previous).add(jobId));
     try { trackDownload(await cancelDownload({ appId, jobId })); }
@@ -46,13 +66,16 @@ export default function Settings() {
   // the rows and buttons shared with the pages bring theirs.
   return <PanelSection>
     <style>{".gcm-panel-link.gpfocus { background: #dcdedf !important; color: #0e141b !important; }" + NAV_GLYPH_CSS + FOCUS_CSS}</style>
-    {game && <TrainerStatus key={game.appId} appId={game.appId} hints={environmentHints(environment, game.untracked)} />}
+    <PanelSectionRow><HowTo /></PanelSectionRow>
+    {note && <PanelNote note={note} />}
+    {!note && <div ref={content}>
+    {game && game.programs.length > 0 && <TrainerStatus key={game.appId} appId={game.appId} hints={environmentHints(environment, game.untracked)} />}
+    {running && <TablePanel key={running.table} running={running} collectorAtRisk={collectorAtRisk(environment)} />}
+    {game && <InGame key={`${game.appId}:in-game`} game={game} />}
     {!running && <>
-      <PanelSectionRow><HowTo /></PanelSectionRow>
       <PanelLink route={SETTINGS_ROUTE} icon={<GearIcon />}>{t.advancedSettings}</PanelLink>
       <PanelLink route={ABOUT_ROUTE} icon={<InfoIcon />}>{t.aboutPlugin}{latest && <UpdateDot />}</PanelLink>
     </>}
-    {running && <TablePanel key={running.table} running={running} collectorAtRisk={collectorAtRisk(environment)} />}
     {active.length > 0 && <PanelSectionRow>
       <Focusable flow-children="column" aria-label={t.downloadsTitle} style={{
         boxSizing: "border-box", padding: "12px 14px", borderRadius: 4, background: "rgba(0,0,0,.28)", marginBottom: 14,
@@ -77,6 +100,7 @@ export default function Settings() {
       </Focusable>
     </PanelSectionRow>}
     {message && <PanelSectionRow><div role="status" style={{ fontSize: 12, overflowWrap: "anywhere" }}>{errorMessage(message, t)}</div></PanelSectionRow>}
+    </div>}
   </PanelSection>;
 }
 

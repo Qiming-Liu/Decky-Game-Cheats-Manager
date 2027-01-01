@@ -76,3 +76,14 @@ test("concurrent detection shares a request and temporary Steam failures preserv
   await i18n.initLanguage();
   assert.equal(i18n.getLanguage(), "zh-TW");
 });
+
+test("download failures of the network are told apart from other errors", () => {
+  const { i18n } = loadI18n();
+  for (const message of ["Could not connect to GCM server", "Server request timed out"]) assert.equal(i18n.errorKey(message), "connectionFailed");
+  for (const message of ["Download stream interrupted", "GCM download failed verification"]) assert.equal(i18n.errorKey(message), "downloadIncomplete");
+  assert.equal(i18n.errorKey("HTTP 503"), "serverError");
+  assert.equal(i18n.errorKey("HTTP 429"), "rateLimited");
+  assert.equal(i18n.errorKey("[Errno 28] No space left on device: '/home/deck/DeckyGCM/x'"), "diskFull");
+  assert.equal(i18n.errorKey("The trainer archive is damaged."), "invalidArchive");
+  assert.equal(i18n.errorKey("HTTP request without a number"), undefined);
+});

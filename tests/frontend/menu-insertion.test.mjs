@@ -15,7 +15,12 @@ function menuHarness() {
     _owner: { pendingProps: { overview: { appid: 123 } } },
     props: { children: items }, type: () => ({ type: Inner }),
   };
-  class Library { render() { return component; } }
+  class Library {
+    render() { return component; }
+    AddToNewCollection() {}
+    AddToFavorites() {}
+    BuildManageSubmenu() {}
+  }
   function find(tree, predicate) {
     if (!tree || typeof tree !== "object") return undefined;
     if (predicate(tree)) return tree;
@@ -25,8 +30,7 @@ function menuHarness() {
     }
   }
   const ui = {
-    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
-    fakeRenderComponent: () => ({ type: Library }),
+    findVar: (filter) => [Library].find((variable) => filter(variable)),
     findInReactTree: find, findInTree: find,
     Navigation: { Navigate: (route) => { navigated = route; } },
     afterPatch(target, key, callback) {
@@ -44,7 +48,7 @@ function menuHarness() {
     module, exports: module.exports,
     require(name) {
       if (name === "@decky/ui") return ui;
-      if (name === "react/jsx-runtime") return { jsx: (type, props, key) => ({ type, props, key }) };
+      if (name === "react/jsx-runtime") { const jsx = (type, props, key) => ({ type, props, key }); return { jsx, jsxs: jsx }; }
       return { menuItemLabel: () => "GCM", gamePageRoute: (id) => `/gcm/${id}`, logFrontend: () => {} };
     },
   });
@@ -90,6 +94,37 @@ for (const path of ["render", "refresh", "outer"]) {
       assert.equal(items.indexOf(entries[0]), items.indexOf(props) - 1);
       entries[0].props.onSelected();
       assert.match(h.route(), /\/gcm\/123$/);
+    } finally { h.cleanup(); }
+  });
+
+  test(`${path}: a menu without a launch entry (the game page's gear menu) gets one entry`, () => {
+    const h = menuHarness();
+    try {
+      const props = properties();
+      const items = [{ props: { children: "Add to Favorites" } }, props];
+      h[path](items);
+      h[path](items);
+      const entries = items.filter(isPlugin);
+      assert.equal(entries.length, 1);
+      assert.equal(items.indexOf(entries[0]), items.indexOf(props) - 1);
+      entries[0].props.onSelected();
+      assert.match(h.route(), /\/gcm\/123$/);
+    } finally { h.cleanup(); }
+  });
+
+  test(`${path}: a copy Game Glance drew under another key is replaced, not doubled`, () => {
+    const h = menuHarness();
+    try {
+      const props = properties();
+      const items = [launch(), props];
+      h[path](items);
+      const [entry] = items.filter(isPlugin);
+      const copy = { ...entry, key: "after-0", props: { ...entry.props, className: "gg-gm-row" } };
+      items.splice(items.indexOf(entry), 1, copy);
+      h[path](items);
+      const own = items.filter((item) => isPlugin(item) || item === copy);
+      assert.equal(own.length, 1);
+      assert.ok(isPlugin(own[0]));
     } finally { h.cleanup(); }
   });
 

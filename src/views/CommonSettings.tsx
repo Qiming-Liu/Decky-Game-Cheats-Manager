@@ -7,6 +7,7 @@ import {
 import { LaunchOptions, renderWord } from "../domain/options";
 import { useLaunchOptions } from "../hooks/useLaunchOptions";
 import { errorMessage, useTranslations } from "../utils/i18n";
+import { pickerFolder } from "../utils/picker";
 import { Translations } from "../utils/locales";
 import { Button, colors, mono, PageHeader, Row, Status } from "./shell";
 
@@ -43,7 +44,7 @@ export default function CommonSettings({ appId }: { appId: string }) {
   async function chooseCompatData() {
     let path: string;
     try {
-      const picked = await openFilePicker(FileSelectionType.FOLDER, "/home", false, true);
+      const picked = await openFilePicker(FileSelectionType.FOLDER, await pickerFolder(), false, true);
       path = picked.realpath || picked.path;
     } catch { return; }
     await change(current => setEnvironment(current, { [COMPAT_DATA_NAME]: path }), `Set ${COMPAT_DATA_NAME} to a chosen folder`);
@@ -64,7 +65,7 @@ export default function CommonSettings({ appId }: { appId: string }) {
     const occupied = state.occupied[id];
     const current = parsed.getEnvironment(item.name);
     const description = occupied ? <Command tone="taken">{current === undefined ? item.name : command(item.name, current)}</Command>
-      : <Command tone={state.toggles[id] ? "on" : "off"}>{command(item.name, item.value)}</Command>;
+      : <Command tone={state.toggles[id] ? "on" : "off"}>{command(item.name, state.toggles[id] ? current ?? item.value : item.value)}</Command>;
     return <Row key={id} title={toggleLabel(t, id)} description={description} dense lineBelow>
       <Toggle value={state.toggles[id]} disabled={disabled || occupied}
         onChange={checked => { void change(currentOptions => setToggle(currentOptions, id, checked), `Turn ${item.name} ${checked ? "on" : "off"}`); }} />

@@ -12,10 +12,11 @@ const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarge
 
 /**
  * A loader with its own module cache. `globals` are visible to every module
- * (e.g. SteamClient, window); `packages` maps bare import names to stand-ins.
+ * (e.g. SteamClient, window); `packages` maps bare import names to stand-ins,
+ * and `modules` the paths of source files, e.g. "src/hooks/useSettings.ts".
  */
-export function createLoader({ globals = {}, packages = {} } = {}) {
-  const cache = new Map();
+export function createLoader({ globals = {}, packages = {}, modules = {} } = {}) {
+  const cache = new Map(Object.entries(modules).map(([name, exports]) => [path.join(ROOT, name), { exports }]));
   function resolve(from, name) {
     const base = path.resolve(path.dirname(from), name);
     for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")]) {

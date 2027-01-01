@@ -15,6 +15,8 @@
 
 local RUNTIME = ".gcm-runtime"
 local INTERVAL = 300
+-- How often a game named by GCM_ATTACH is looked for.
+local ATTACH_TRIES = 20
 
 local lastCommand = 0
 local lastState = nil
@@ -25,7 +27,6 @@ local failed = {}
 -- is Cheat Engine's description. Shown under the entry with failed[id].
 local failureDetail = {}
 local hooked = {}
-local REASON_NAMES = nil
 -- Async scripts finish in their own thread: whether one activated is known
 -- only once it stops processing.
 local activating = {}
@@ -200,17 +201,12 @@ local function typeName(record)
   return TYPE_NAMES[record.Type] or "Custom"
 end
 
--- The name of an activation-failure code, from Cheat Engine's own constants.
+-- The activation-failure codes, counted from 0 as Cheat Engine's program does.
+-- Its Lua constants (defines.lua) leave out the first and are one too low.
+local REASON_NAMES = { [0] = "afUnknown", "afInaccessible", "afGenericAutoAssembler", "afAllocateFailure",
+  "afSyntaxError", "afSyntaxErrorInLua", "afStructureDefinitionError", "afAssertFailure", "afAOBModuleNotFound",
+  "afAOBNotFound", "afIncludeNotFound", "afDLLInjectionFailure" }
 local function reasonName(code)
-  if not REASON_NAMES then
-    REASON_NAMES = {}
-    for _, name in ipairs({ "afInaccessible", "afGenericAutoAssembler", "afAllocateFailure", "afSyntaxError",
-        "afSyntaxErrorInLua", "afStructureDefinitionError", "afAssertFailure", "afAOBModuleNotFound",
-        "afAOBNotFound", "afIncludeNotFound", "afDLLInjectionFailure" }) do
-      local value = rawget(_G, name)
-      if value ~= nil then REASON_NAMES[value] = name end
-    end
-  end
   return REASON_NAMES[code] or tostring(code)
 end
 
@@ -336,12 +332,71 @@ end
 --             code was usually not found, the table may not fit this version
 --   error     the entry's script raised an error
 --   value     the value could not be written
+--   invalid   the text is no value of the entry's type
 local function targetGone()
   local pid = getOpenedProcessID() or 0
   if pid == 0 then return "detached" end
   local ok, list = pcall(getProcessList)
   if ok and type(list) == "table" and next(list) ~= nil and list[pid] == nil then return "exited" end
   return nil
+end
+
+-- Cheat Engine raises an error of its own for text it cannot read as a number
+-- ("12x", nothing at all). No pcall catches it: it ends the tick, the timer is
+-- not started again, and the bridge is silent until the game restarts. So the
+-- text is checked first. These return it as Cheat Engine reads it, or nil.
+local MAX_FLOAT, MAX_DOUBLE, MAX_INTEGER = 3.4028234e38, 1.7976931348623157e308, 9.2e18
+
+local function decimalText(text, limit)
+  local sign, whole, point, fraction, exponent = text:match("^([+-]?)(%d*)([.,]?)(%d*)(.*)$")
+  if whole == "" and fraction == "" then return nil end
+  if exponent ~= "" and not exponent:match("^[eE][+-]?%d%d?%d?$") then return nil end
+  if sign == "+" then sign = "" end
+  if whole == "" then whole = "0" end
+  if fraction == "" and exponent == "" then
+    -- Whole numbers may use all 64 bits.
+    if limit ~= MAX_INTEGER then return tonumber(whole) <= limit and sign .. whole or nil end
+    local digits, most = whole:gsub("^0+", ""), sign == "-" and "9223372036854775808" or "18446744073709551615"
+    return (#digits < #most or (#digits == #most and digits <= most)) and sign .. whole or nil
+  end
+  if fraction == "" then fraction = "0" end
+  local value = tonumber(whole .. "." .. fraction .. exponent)
+  if not value or value > limit then return nil end
+  return sign .. whole .. (exponent == "" and point or ".") .. fraction .. exponent
+end
+
+local function hexText(text, digits)
+  local sign, body = text:match("^([+-]?)(.*)$")
+  body = body:gsub("^0[xX]", ""):gsub("^%$", "")
+  if not body:match("^%x+$") or #body > (sign == "-" and digits - 1 or digits) then return nil end
+  return sign == "-" and "-" or "", body
+end
+
+local INTEGER_TYPES = { ["Byte"] = true, ["2 Bytes"] = true, ["4 Bytes"] = true, ["8 Bytes"] = true }
+local function valueText(record, text)
+  local kind = typeName(record)
+  local trimmed = text:match("^%s*(.-)%s*$")
+  if kind == "Bytes" then return trimmed:match("^[%x%s*?,-]+$") end
+  if kind == "Binary" then return trimmed:match("^%d+$") and decimalText(trimmed, MAX_INTEGER) end
+  if kind == "Custom" then
+    -- A custom type holds text or a number, which its present value tells.
+    local ok, current = pcall(function() return record.Value end)
+    if not ok or not decimalText(tostring(current), MAX_DOUBLE) then return text end
+  elseif not INTEGER_TYPES[kind] and kind ~= "Float" and kind ~= "Double" then
+    return text
+  end
+  local real = kind == "Float" or kind == "Double"
+  if record.ShowAsHex then
+    local sign, body = hexText(trimmed, kind == "Float" and 8 or 16)
+    if sign and not (real and sign == "-") then return sign .. body end
+    return real and decimalText(trimmed, kind == "Float" and MAX_FLOAT or MAX_DOUBLE) or nil
+  end
+  if real then return decimalText(trimmed, kind == "Float" and MAX_FLOAT or MAX_DOUBLE) end
+  if trimmed:match("^[+-]?0[xX]") or trimmed:match("^[+-]?%$") then
+    local sign, body = hexText(trimmed, 16)
+    return sign and sign .. "0x" .. body
+  end
+  return decimalText(trimmed, MAX_INTEGER)
 end
 
 local function apply(command)
@@ -372,8 +427,9 @@ local function apply(command)
   failureDetail[id] = nil
   hookFailure(record)
   if command.value ~= nil then
-    local ok = pcall(function() record.Value = tostring(command.value) end)
-    failed[id] = (not ok) and (targetGone() or "value") or nil
+    local text = valueText(record, tostring(command.value))
+    local ok = text and pcall(function() record.Value = text end)
+    failed[id] = (not ok) and (targetGone() or (text and "value" or "invalid")) or nil
   end
   if command.active ~= nil then
     local want = command.active and true or false
@@ -713,6 +769,23 @@ local function allowUnsafeGui()
   if setThreadSafetyCheck then pcall(setThreadSafetyCheck, false) end
 end
 
+-- Cheat Engine's own monoscript.lua makes a timer in whatever thread starts
+-- the Mono/IL2CPP features, and many tables do that from an async script. A
+-- timer belongs to the window of the main thread; made in another one it
+-- soon freezes Cheat Engine, mostly when several are made or the device is
+-- slow. Such a timer is now made on the main thread.
+local function timersOnMainThread()
+  if not (createTimer and synchronize and inMainThread) then return end
+  local make = createTimer
+  createTimer = function(...)
+    if inMainThread() then return make(...) end
+    local arguments, timer = table.pack(...), nil
+    synchronize(function() timer = make(table.unpack(arguments, 1, arguments.n)) end)
+    return timer
+  end
+end
+timersOnMainThread()
+
 -- Cheat Engine refuses a signed table under Wine (it cannot check the
 -- signature there) and says nothing. The launcher does not give it a table
 -- with a <Signature> element and sets GCM_UNSIGN: the table is opened here
@@ -764,6 +837,27 @@ if tableFolder() then
     timer.Enabled = false
     local ok, spent = pcall(run)
     timer.Interval = math.max(INTERVAL, ok and tonumber(spent) or 0)
+    timer.Enabled = true
+  end
+  timer.Enabled = true
+elseif (os.getenv("GCM_ATTACH") or "") ~= "" then
+  -- Opened without a table beside a running game: its process list is hard to
+  -- use with a controller, so the game named here is opened once. There is no
+  -- panel to talk to, and what the player opens later is left alone.
+  local game, tries = os.getenv("GCM_ATTACH"), 0
+  local timer = createTimer(nil, false)
+  timer.Interval = INTERVAL
+  timer.OnTimer = function()
+    timer.Enabled = false
+    allowUnsafeGui()
+    tries = tries + 1
+    if (getOpenedProcessID() or 0) == 0 then pcall(openProcess, game) end
+    local opened = (getOpenedProcessID() or 0) ~= 0
+    if opened or tries >= ATTACH_TRIES then
+      log((opened and "opened " or "could not open ") .. game)
+      if opened then pcall(switchTo32Bit) end
+      return
+    end
     timer.Enabled = true
   end
   timer.Enabled = true

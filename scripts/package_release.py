@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Built by scripts/build_native.sh from these sources.
 NATIVE = {"gcm-start.exe": "native/gcm_start.c", "gcm-pipewait.dll": "native/gcm_pipewait.c",
           "gcm-ce-context.dll": "native/gcm_ce_context.c"}
+NATIVE_SHARED = "native/gcm_code_notice.h"
+# Fetched by scripts/fetch_seven_zip.sh.
+SEVEN_ZIP = ("7zz-x86_64", "7zz-aarch64", "7zz-LICENSE.txt")
 
 
 def stage(root: Path, destination: Path):
@@ -37,10 +40,12 @@ def stage(root: Path, destination: Path):
         json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     shutil.copytree(root / "py_modules", destination / "py_modules", ignore=shutil.ignore_patterns(
         "__pycache__", "*.pyc", "secret_config.py", "*.pyd",
+        # urllib3 only loads this in a browser build of Python.
+        "emscripten_fetch_worker.js",
     ))
     shutil.copytree(root / "db", destination / "db")
     (destination / "bin").mkdir()
-    for name in NATIVE:
+    for name in (*NATIVE, *SEVEN_ZIP):
         shutil.copy2(root / "bin" / name, destination / "bin" / name)
     if (root / "resources").is_dir():
         shutil.copytree(root / "resources", destination / "resources", ignore=shutil.ignore_patterns("ce-languages"))
@@ -54,6 +59,9 @@ def stage(root: Path, destination: Path):
                     str(root / "dist/index.js"), str(destination / "dist/index.js")], check=True)
     (destination / "gcm").mkdir()
     shutil.copy2(root / "gcm/LICENSE.txt", destination / "gcm/LICENSE.txt")
+    # Shipped source must match the repository, also when packaged from a Windows checkout.
+    for source in (destination / "main.py", *(destination / "resources").glob("*.lua")):
+        source.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
     for source in sorted(destination.rglob("*.py")):
         protect_python(source, destination)
 
@@ -70,13 +78,17 @@ def package(output: Path):
         raise RuntimeError("Generate the authenticated GCM core before packaging")
     if not (ROOT / "py_modules/_vendor/requests/__init__.py").is_file():
         raise RuntimeError("Vendor Linux Python dependencies before packaging")
+    for name in SEVEN_ZIP:
+        if not (ROOT / "bin" / name).is_file():
+            raise RuntimeError(f"Fetch bin/{name} (scripts/fetch_seven_zip.sh) before packaging")
     for name, source_name in NATIVE.items():
         built, source = ROOT / "bin" / name, ROOT / source_name
         if not built.is_file():
             raise RuntimeError(f"Build bin/{name} (scripts/build_native.sh) before packaging")
         # bin/ is not tracked, so a local build can outlive its source and ship an old binary.
-        if source.is_file() and built.stat().st_mtime < source.stat().st_mtime:
-            raise RuntimeError(f"bin/{name} is older than {source_name}; rebuild it (scripts/build_native.sh)")
+        sources = [source] if name == "gcm-start.exe" else [source, ROOT / NATIVE_SHARED]
+        if any(item.is_file() and built.stat().st_mtime < item.stat().st_mtime for item in sources):
+            raise RuntimeError(f"bin/{name} is older than its source {source_name}; rebuild it (scripts/build_native.sh)")
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gcm-release-") as temporary:

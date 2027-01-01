@@ -92,6 +92,9 @@ class DownloadManager:
                 raise ValueError("Unknown download for this game.")
             if job["state"] in ACTIVE_STATES:
                 self._cancel[job_id].set()
+                # Shown at once: a worker waiting for a slot or for a server that
+                # does not answer sees the token only later. It changes nothing then.
+                job["state"] = "cancelled"
             return self._snapshot(job)
 
     async def start(self, trainer, download_dir=None, app_id="", expected_directory="", game_name=""):
@@ -145,6 +148,11 @@ class DownloadManager:
             with self._lock:
                 job.update(downloaded=done, total=total)
 
+        def enter(state):
+            with self._lock:
+                check()
+                job["state"] = state
+
         def commit(content, target, metadata, library):
             # The library lock is already held. Only final metadata and rename need
             # the job lock, so cancellation and polling stay available during hashing/copying.
@@ -164,8 +172,7 @@ class DownloadManager:
         root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=STAGING_PREFIX, dir=root) as temporary:
             staging = Path(temporary)
-            with self._lock:
-                job["state"] = "downloading"
+            enter("downloading")
             url = data_source.get_signed_download_url(trainer["url"])
             check()
             downloaded = Path(http_download.download(url, str(staging / "download"), progress))
@@ -173,8 +180,7 @@ class DownloadManager:
             content = staging / "content"
             content.mkdir()
             if downloaded.suffix.lower() in trainer_archive.ARCHIVE_EXTENSIONS:
-                with self._lock:
-                    job["state"] = "extracting"
+                enter("extracting")
                 trainer_archive.extract(str(downloaded), str(content))
             else:
                 shutil.move(str(downloaded), content / downloaded.name)
